@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시세 중계소 시험 (0단계)</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --sub:#6b7280; --line:#e5e7eb;
+          --up:#d93025; --down:#1a63d6; --accent:#2f6f5e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system, "Noto Sans KR", "Malgun Gothic", sans-serif;
+         background:var(--bg); color:var(--ink); font-size:15px; }
+  header { padding:16px; background:var(--accent); color:#fff; }
+  header h1 { margin:0; font-size:18px; }
+  header p { margin:4px 0 0; font-size:12px; opacity:.85; }
+  main { padding:12px; max-width:640px; margin:0 auto; }
+  .panel { background:var(--card); border-radius:12px; padding:12px; margin-bottom:12px;
+           box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  label { font-size:12px; color:var(--sub); display:block; margin:6px 0 4px; }
+  input, textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px;
+                    font-size:14px; font-family:inherit; }
+  textarea { height:64px; }
+  button { padding:12px; border:0; border-radius:8px; font-size:15px; font-weight:600;
+           background:var(--accent); color:#fff; width:100%; margin-top:10px; }
+  button.ghost { background:#e9efed; color:var(--accent); }
+  #status { font-size:13px; color:var(--sub); margin-top:8px; white-space:pre-wrap; }
+  .err { color:var(--up); }
+  .card { background:var(--card); border-radius:12px; padding:12px; margin-bottom:10px;
+          box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .row1 { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .name { font-weight:700; font-size:15px; }
+  .key { font-size:11px; color:var(--sub); }
+  .price { font-size:18px; font-weight:700; text-align:right; white-space:nowrap; }
+  .chg { font-size:13px; text-align:right; }
+  .up { color:var(--up); } .down { color:var(--down); }
+  .spark { margin-top:8px; }
+  .tabs { display:flex; gap:6px; margin-top:6px; }
+  .tabs span { font-size:12px; padding:3px 8px; border-radius:20px; background:#eef0f3; color:var(--sub); }
+  .tabs span.on { background:var(--accent); color:#fff; }
+  .w52 { margin-top:8px; font-size:11px; color:var(--sub); }
+  .bar { position:relative; height:6px; background:#eef0f3; border-radius:3px; margin:4px 0; }
+  .bar i { position:absolute; top:-3px; width:12px; height:12px; border-radius:50%;
+           background:var(--accent); transform:translateX(-50%); }
+  .w52 .ends { display:flex; justify-content:space-between; }
+  .src { font-size:11px; color:var(--sub); margin-top:6px; }
+  .missing { border:1px dashed var(--up); }
+</style>
+</head>
+<body>
+<header>
+  <h1>시세 중계소 시험 (0단계)</h1>
+  <p>국내·미국·금현물·환율·지수 시세가 불러와지는지 확인하는 페이지입니다.</p>
+</header>
+<main>
+  <section class="panel">
+    <label for="url">Apps Script 웹 앱 주소 (…/exec)</label>
+    <input id="url" placeholder="https://script.google.com/macros/s/....../exec">
+    <label for="keys">시험할 종목 (쉼표로 구분)</label>
+    <textarea id="keys">KR:035720, KR:035420, KR:006400, GOLD:M04020000, US:BRK.B, US:IVV, US:QQQ</textarea>
+    <button id="load">시세 불러오기</button>
+    <button id="ping" class="ghost">연결만 확인 (ping)</button>
+    <div id="status"></div>
+  </section>
+  <section id="list"></section>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var RANGES = [['30일', 30], ['6개월', 182], ['1년', 366]];
+  var rangeOf = {};      // 종목별로 고른 기간
+  var lastData = null;
+
+  // 주소는 이 휴대폰에만 기억 (저장소가 막혀 있어도 동작하도록 try/catch)
+  try { $('url').value = localStorage.getItem('relayUrl') || ''; } catch (e) {}
+
+  function saveUrl(u) { try { localStorage.setItem('relayUrl', u); } catch (e) {} }
+
+  function setStatus(msg, isErr) {
+    $('status').textContent = msg;
+    $('status').className = isErr ? 'err' : '';
+  }
+
+  function relayUrl() {
+    var u = $('url').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u)) {
+      setStatus('주소 형식을 확인하세요. https://script.google.com/macros/s/…/exec 이어야 합니다.', true);
+      return null;
+    }
+    saveUrl(u);
+    return u;
+  }
+
+  $('ping').onclick = function () {
+    var u = relayUrl(); if (!u) return;
+    setStatus('연결 확인 중…');
+    fetch(u + '?action=ping').then(function (r) { return r.json(); })
+      .then(function (j) { setStatus(j.ok ? '✅ ' + j.message + ' (' + j.time + ')' : '❌ ' + j.error, !j.ok); })
+      .catch(function (e) { setStatus('❌ 연결 실패: ' + e.message + '\n배포 시 "액세스: 모든 사용자"인지 확인하세요.', true); });
+  };
+
+  $('load').onclick = function () {
+    var u = relayUrl(); if (!u) return;
+    var keys = $('keys').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean).join(',');
+    var t0 = Date.now();
+    setStatus('불러오는 중… (처음에는 10~30초 걸릴 수 있어요)');
+    $('load').disabled = true;
+    fetch(u + '?hist=1&t=' + encodeURIComponent(keys))
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok) throw new Error(j.error);
+        lastData = j;
+        render(j);
+        var sec = ((Date.now() - t0) / 1000).toFixed(1);
+        setStatus('✅ ' + j.time + ' 기준 · ' + sec + '초 걸림' +
+          (j.errors.length ? '\n⚠ ' + j.errors.join('\n⚠ ') : '\n모든 종목 시세 확인됨'), j.errors.length > 0);
+      })
+      .catch(function (e) { setStatus('❌ 실패: ' + e.message, true); })
+      .then(function () { $('load').disabled = false; });
+  };
+
+  function fmt(v, key) {
+    if (v === null || v === undefined || v === '') return '-';
+    var won = /^(KR|GOLD):/.test(key);
+    return Number(v).toLocaleString('ko-KR', { maximumFractionDigits: won ? 0 : 2, minimumFractionDigits: won ? 0 : 2 });
+  }
+
+  function label(key, q) {
+    var fixed = { 'IDX:KOSPI': 'KOSPI', 'IDX:KOSDAQ': 'KOSDAQ', 'IDX:SPX': 'S&P500', 'FX:USDKRW': '원/달러 환율' };
+    return fixed[key] || q.name || key;
+  }
+
+  function sparkSvg(hist, days) {
+    var since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    var pts = (hist || []).filter(function (h) { return h[0] >= since; });
+    if (pts.length < 2) return '<div class="key">과거가격 없음</div>';
+    var W = 300, H = 56, P = 3;
+    var vals = pts.map(function (p) { return p[1]; });
+    var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals), sp = (mx - mn) || 1;
+    var d = pts.map(function (p, i) {
+      var x = P + i * (W - 2 * P) / (pts.length - 1);
+      var y = H - P - (p[1] - mn) / sp * (H - 2 * P);
+      return (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }).join(' ');
+    var color = vals[vals.length - 1] >= vals[0] ? 'var(--up)' : 'var(--down)';
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" preserveAspectRatio="none">' +
+      '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.8" vector-effect="non-scaling-stroke"/></svg>';
+  }
+
+  function render(j) {
+    var html = '';
+    Object.keys(j.quotes).forEach(function (key) {
+      var q = j.quotes[key];
+      var sel = rangeOf[key] || 30;
+      var cls = q.change > 0 ? 'up' : (q.change < 0 ? 'down' : '');
+      var sign = q.change > 0 ? '▲' : (q.change < 0 ? '▼' : '');
+      var pos = (q.high52 !== null && q.low52 !== null && q.high52 > q.low52 && q.price !== null)
+        ? Math.max(0, Math.min(100, (q.price - q.low52) / (q.high52 - q.low52) * 100)) : null;
+      html += '<div class="card' + (q.price === null ? ' missing' : '') + '">' +
+        '<div class="row1"><div><div class="name">' + esc(label(key, q)) + '</div><div class="key">' + esc(key) + '</div></div>' +
+        '<div><div class="price">' + fmt(q.price, key) + '</div>' +
+        '<div class="chg ' + cls + '">' + sign + ' ' + fmt(q.change === null ? null : Math.abs(q.change), key) +
+        ' (' + (q.changePct === null ? '-' : Number(q.changePct).toFixed(2)) + '%)</div></div></div>' +
+        '<div class="spark">' + sparkSvg(q.hist, sel) + '</div>' +
+        '<div class="tabs">' + RANGES.map(function (r) {
+          return '<span data-k="' + esc(key) + '" data-d="' + r[1] + '" class="' + (r[1] === sel ? 'on' : '') + '">' + r[0] + '</span>';
+        }).join('') + '</div>' +
+        '<div class="w52">52주 범위' +
+        (pos === null ? ' : 정보 없음' :
+          '<div class="bar"><i style="left:' + pos.toFixed(1) + '%"></i></div>' +
+          '<div class="ends"><span>최저 ' + fmt(q.low52, key) + '</span><span>최고 ' + fmt(q.high52, key) + '</span></div>') +
+        '</div>' +
+        '<div class="src">현재가 출처: ' + (q.src || '없음') + ' · 과거가격: ' + (q.histSrc || '없음') +
+        ' ' + ((q.hist || []).length) + '일</div></div>';
+    });
+    $('list').innerHTML = html;
+  }
+
+  // 기간 버튼(30일/6개월/1년) — 다시 불러오지 않고 화면만 바꿈
+  $('list').addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.dataset && t.dataset.k) {
+      rangeOf[t.dataset.k] = Number(t.dataset.d);
+      if (lastData) render(lastData);
+    }
+  });
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+})();
+</script>
+</body>
+</html>
