@@ -175,6 +175,18 @@ td .w52bar { min-width:70px; margin:4px 0 2px; }
 .months label { display:flex; align-items:center; gap:3px; font-size:13px; min-height:34px; }
 .months input { width:18px; height:18px; }
 
+/* 5단계: 분석 */
+details.card > summary { cursor:pointer; list-style:none; min-height:28px; }
+details.card > summary::-webkit-details-marker { display:none; }
+details.card[open] > summary { margin-bottom:8px; }
+.htable.mt { display:table; font-size:12.5px; }
+.htable.mt td, .htable.mt th { padding:7px 8px; white-space:nowrap; }
+.mtable .hwrap { display:block; }
+.flowrow.yr { grid-template-columns:1fr auto 150px; cursor:default; }
+.cautions .cau { padding:8px 0; border-top:1px solid var(--line); }
+.cautions .cau:first-of-type { border-top:0; }
+.cautions .cau > div { margin-top:2px; }
+
 /* ---------- 태블릿 세로 (768px~) ---------- */
 @media (min-width:768px) {
   main { padding:16px 20px; }
@@ -341,7 +353,44 @@ var StockCalc = (function () {
     return { events: ev, balance: bal, min: min };
   }
 
-  return { compute: compute, sortTrades: sortTrades, qtyAsOf: qtyAsOf, suggestFee: suggestFee, fxPool: fxPool, cashFlow: cashFlow };
+
+  /* ===== 5단계: 수익률 계산 (엑셀 yield 시트와 같은 공식) ===== */
+  /* XIRR: cf = [{ d:'YYYY-MM-DD', v: 금액 }]  (넣은 돈 −, 돌려받은 돈·마지막 평가액 +) — 엑셀 XIRR과 같은 식 */
+  function xirr(cf) {
+    cf = cf.filter(function (c) { return c.v !== 0 && isFinite(c.v); }).slice().sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    if (cf.length < 2 || !cf.some(function (c) { return c.v > 0; }) || !cf.some(function (c) { return c.v < 0; })) return null;
+    var t0 = Date.parse(cf[0].d), ts = cf.map(function (c) { return (Date.parse(c.d) - t0) / 86400000 / 365; });
+    if (ts[ts.length - 1] <= 0) return null;
+    var f = function (r) { var s = 0; for (var i = 0; i < cf.length; i++) s += cf[i].v / Math.pow(1 + r, ts[i]); return s; };
+    var lo = -0.9999, hi = 1, flo = f(lo), fhi = f(hi);
+    while (flo * fhi > 0 && hi < 1e6) { hi *= 4; fhi = f(hi); }
+    if (flo * fhi > 0) return null;
+    for (var k = 0; k < 300; k++) {
+      var mid = (lo + hi) / 2, fm = f(mid);
+      if (Math.abs(hi - lo) < 1e-12) break;
+      if (flo * fm <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
+    }
+    return (lo + hi) / 2;
+  }
+  /* 시간가중 (엑셀: (1+전월) × 평가액 ÷ (전월 평가액 + 이번달 입출금) − 1) */
+  function twrSeries(rows, startValue) {
+    var c = 1, prev = startValue || 0;
+    return rows.map(function (r) {
+      var den = prev + r.flow;
+      var fac = den > 0 ? r.value / den : 1;
+      c *= fac; prev = r.value;
+      return c - 1;
+    });
+  }
+  /* 같은 날 같은 돈을 연 rate% 복리 예금에 넣었다면 asOf 날짜의 잔고 (flows: 넣은 돈 +, 뺀 돈 −) */
+  function depositValue(flows, ratePct, asOf) {
+    var T = Date.parse(asOf), r = (Number(ratePct) || 0) / 100;
+    return flows.reduce(function (s, f) { return s + f.amt * Math.pow(1 + r, (T - Date.parse(f.d)) / 86400000 / 365); }, 0);
+  }
+  function annualize(ret, days) { return days >= 365 ? Math.pow(1 + ret, 365 / days) - 1 : null; }
+
+  return { compute: compute, sortTrades: sortTrades, qtyAsOf: qtyAsOf, suggestFee: suggestFee, fxPool: fxPool, cashFlow: cashFlow,
+           xirr: xirr, twrSeries: twrSeries, depositValue: depositValue, annualize: annualize };
 })();
 </script>
 
@@ -349,15 +398,15 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '4단계 v4.0 (2026-12-17)';
+var APP_VERSION = '5단계 v5.0 (2026-12-17)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
   '소재', '에너지', '유틸리티', '부동산', 'ETF', '원자재', '기타'];
 var DIVS = { NONE: '없음 / 모름', M: '월배당', Q1: '분기 1·4·7·10월', Q2: '분기 2·5·8·11월', Q3: '분기 3·6·9·12월', H: '반기 (월 선택)', Y: '연 1회 (월 선택)', CUSTOM: '월 직접 선택' };
-var DEFAULT_SETTINGS = { relayUrl: '', goldBuyRate: 0.27, goldSellRate: 0.27, lastAccountId: '', holdSort: 'value' };
+var DEFAULT_SETTINGS = { relayUrl: '', goldBuyRate: 0.27, goldSellRate: 0.27, lastAccountId: '', holdSort: 'value', depositRate: 3.0, overrides: {} };
 
-var S = { accounts: [], stocks: [], trades: [], settings: {}, prices: { time: '', quotes: {} }, hist: {}, holdSort: 'value', fx: [], cash: [], usd: {}, fxAcc: '', fxTab: 'flow', div: [], divYear: '', divCur: 'KRW', divFilter: '',
+var S = { accounts: [], stocks: [], trades: [], settings: {}, prices: { time: '', quotes: {} }, hist: {}, holdSort: 'value', fx: [], cash: [], usd: {}, fxAcc: '', fxTab: 'flow', div: [], divYear: '', divCur: 'KRW', divFilter: '', monthly: {}, anAcc: '', anBasis: 'all', anCur: 'USD', monthlyLoading: false, monthlyErr: '',
           route: 'home', holdAcc: '', showClosed: false, calc: null, detail: [],
           tf: { acc: '', stock: '', year: '' } };
 var $ = function (id) { return document.getElementById(id); };
@@ -975,10 +1024,6 @@ function stockDetail(accountId, stockId) {
 }
 
 /* ----- 분석 ----- */
-function viewAnalysis(el) {
-  el.innerHTML = '<div class="card"><b>분석 화면 준비 중</b><p class="muted">월말 마감, 수익률 4종(단순·시간가중·XIRR·연복리), ' +
-    '지수 비교 그래프, 연도별 실현손익은 5단계에서 만들어집니다.</p></div>';
-}
 
 /* ----- 더보기 ----- */
 function viewMore(el) {
@@ -1072,6 +1117,9 @@ function viewSettings(el) {
     '<div class="field"><label>Apps Script 웹 앱 주소 (…/exec)</label><input id="sUrl" value="' + esc(st.relayUrl) + '" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>' +
     '<div class="btn-row"><button class="btn ghost" id="sPing">연결 확인</button><button class="btn" id="sSaveUrl">주소 저장</button></div>' +
     '<div class="muted small" id="sPingMsg" style="margin-top:8px"></div></div>' +
+    '<div class="sec-title">수익률 비교용 예금 금리</div><div class="card"><div class="inline">' +
+    '<div class="field"><label>세후 연 금리 (%)</label><input id="sDep" inputmode="decimal" value="' + esc(st.depositRate) + '"></div>' +
+    '<button id="sDepSave">저장</button></div><div class="muted small">분석 탭의 "예금 대비 기회비용" 계산에 쓰여요. 이자 세금 15.4%를 뺀 금리로 넣으세요 (예: 3.5% → 세후 약 2.96%).</div></div>' +
     '<div class="sec-title">금현물 수수료율 (수수료 제안용)</div><div class="card"><div class="inline">' +
     '<div class="field"><label>매수 (%)</label><input id="gBuy" inputmode="decimal" value="' + esc(st.goldBuyRate) + '"></div>' +
     '<div class="field"><label>매도 (%)</label><input id="gSell" inputmode="decimal" value="' + esc(st.goldSellRate) + '"></div></div>' +
@@ -1097,6 +1145,11 @@ function viewSettings(el) {
     fetch(u + '?action=ping').then(function (r) { return r.json(); })
       .then(function (j) { $('sPingMsg').innerHTML = j.ok ? '✅ ' + esc(j.message) + ' (' + esc(j.time) + ')' : '<span class="up">❌ ' + esc(j.error) + '</span>'; })
       .catch(function (e) { $('sPingMsg').innerHTML = '<span class="up">❌ 연결 실패: ' + esc(e.message) + '</span>'; });
+  };
+  $('sDepSave').onclick = function () {
+    var v = parseNum($('sDep').value);
+    if (!(v >= 0 && v < 30)) { toast('0~30 사이 숫자로 넣으세요'); return; }
+    S.settings.depositRate = v; DB.setKV('settings', S.settings).then(function () { toast('예금 금리를 저장했어요'); });
   };
   $('gSave').onclick = function () {
     var b = parseNum($('gBuy').value), s = parseNum($('gSell').value);
@@ -2031,6 +2084,332 @@ function yieldOf(v) {
   return ds.last12 > 0 ? ds.last12 / v.gross * 100 : null;
 }
 
+/* =========================== 5단계: 월말 마감 · 수익률 =========================== */
+function lastDay(ymS) { var d = new Date(Date.UTC(+ymS.slice(0, 4), +ymS.slice(5, 7), 0)); return d.toISOString().slice(0, 10); }
+function monthList(a, b) { var out = [], m = a; while (m <= b) { out.push(m); m = addMonths(m, 1); } return out; }
+function firstTradeYm() {
+  var d = S.trades.reduce(function (m, t) { return !m || t.date < m ? t.date : m; }, '');
+  return d ? d.slice(0, 7) : '';
+}
+/* 월말 종가: 하루 첫 분석 화면 열 때가 아니라 "달이 바뀌었거나 종목이 늘었을 때"만 다시 받음 */
+function monthlyKeys() {
+  var k = {};
+  S.trades.forEach(function (t) { var s = stk(t.stockId); if (s) k[stockKey(s)] = 1; });
+  ['IDX:KOSPI', 'IDX:SPX', 'FX:USDKRW'].forEach(function (x) { k[x] = 1; });
+  return Object.keys(k);
+}
+function needMonthly() {
+  var m = S.monthly || {}, keys = monthlyKeys();
+  if (!S.trades.length) return false;
+  if (m.ym !== ym(today())) return true;
+  return keys.some(function (k) { return !m.data || !m.data[k]; }) && m.triedKeys !== keys.join(',');
+}
+function fetchMonthly(force) {
+  if (!S.settings.relayUrl) return Promise.reject(new Error('설정에서 시세 중계소 주소를 먼저 입력하세요'));
+  var keys = monthlyKeys(), from = addMonths(firstTradeYm(), -1);
+  S.monthlyLoading = true; render();
+  return fetch(S.settings.relayUrl.trim() + '?monthly=1&from=' + from + '&t=' + encodeURIComponent(keys.join(',')))
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (!j.ok) throw new Error(j.error || '월말 종가 오류');
+      if (!j.monthly) throw new Error('시세 중계소(Code.gs)가 예전 버전이에요. 5단계 Code.gs로 바꾸고 "새 버전"으로 배포해 주세요.');
+      S.monthly = { ym: ym(today()), from: from, data: j.monthly, errors: j.errors || [], triedKeys: keys.join(','), time: j.time };
+      return DB.setKV('monthly', S.monthly);
+    })
+    .then(function () { S.monthlyLoading = false; S.monthlyErr = ''; render(); })
+    .catch(function (e) { S.monthlyLoading = false; S.monthlyErr = e.message; render(); });
+}
+
+/* 분할 보정: Yahoo 월봉은 분할 후 기준 가격 → 그 달 이후의 분할 비율만큼 수량을 맞춤 */
+function splitFactorAfter(accountId, stockId, date) {
+  return S.trades.filter(function (t) { return t.side === 'SPLIT' && t.accountId === accountId && t.stockId === stockId && t.date > date; })
+    .reduce(function (f, t) { return f * t.ratioTo / t.ratioFrom; }, 1);
+}
+function monthPrice(key, m) {
+  var d = S.monthly && S.monthly.data && S.monthly.data[key];
+  if (!d) return { p: null, stale: true };
+  if (d[m] !== undefined) return { p: d[m], stale: false };
+  var ks = Object.keys(d).filter(function (x) { return x < m; }).sort();
+  return ks.length ? { p: d[ks[ks.length - 1]], stale: true } : { p: null, stale: true };
+}
+function liveOr(key, m) {   // 이번 달(진행 중)은 지금 시세
+  if (m === ym(today())) { var q = S.prices.quotes[key]; if (q && q.price !== null && q.price !== undefined) return { p: q.price, stale: false, live: true }; }
+  return monthPrice(key, m);
+}
+
+/* 계좌 하나의 월별 표 (계좌 통화 기준) */
+function accountMonthly(accountId) {
+  var a = acc(accountId), trades = S.trades.filter(function (t) { return t.accountId === accountId; });
+  if (!a || !trades.length) return null;
+  var start = trades.reduce(function (m, t) { return t.date < m ? t.date : m; }, '9999').slice(0, 7), cur = ym(today());
+  var idxKey = a.currency === 'USD' ? 'IDX:SPX' : 'IDX:KOSPI';
+  var rows = monthList(start, cur).map(function (m) {
+    var end = m === cur ? today() : lastDay(m);
+    var pos = StockCalc.compute(trades.filter(function (t) { return t.date <= end; })).positions;
+    var value = 0, missing = [];
+    Object.keys(pos).forEach(function (k) {
+      var p = pos[k]; if (p.qty <= 0) return;
+      var s = stk(p.stockId); if (!s) return;
+      var pr = liveOr(stockKey(s), m);
+      if (pr.p === null) { missing.push(s.name); return; }
+      if (pr.stale && !pr.live) missing.push(s.name + '(전월값)');
+      var f = (pr.live || s.type === 'GOLD') ? 1 : splitFactorAfter(accountId, s.id, end);
+      value += p.qty * f * pr.p;
+    });
+    var flow = 0, divs = 0;
+    trades.forEach(function (t) {
+      if (t.date.slice(0, 7) !== m || t.side === 'SPLIT') return;
+      flow += t.side === 'BUY' ? t.price * t.qty + (t.fee || 0) : -(t.price * t.qty - (t.fee || 0));
+    });
+    S.div.forEach(function (d) { if (d.accountId === accountId && d.date.slice(0, 7) === m) divs += Number(d.amount) || 0; });
+    var ov = S.settings.overrides && S.settings.overrides[accountId + '|' + m];
+    return { ym: m, date: end, flow: flow - divs, buySell: flow, divs: divs, value: ov !== undefined && ov !== null ? ov : value, auto: value,
+             override: ov !== undefined && ov !== null, missing: missing, idx: liveOr(idxKey, m).p, fx: liveOr('FX:USDKRW', m).p, live: m === cur };
+  });
+  // 실제 날짜 현금흐름 (XIRR·예금·지수 비교용): 넣은 돈 +
+  var flows = [];
+  trades.forEach(function (t) {
+    if (t.side === 'SPLIT') return;
+    flows.push({ d: t.date, amt: t.side === 'BUY' ? t.price * t.qty + (t.fee || 0) : -(t.price * t.qty - (t.fee || 0)) });
+  });
+  S.div.forEach(function (d) { if (d.accountId === accountId) flows.push({ d: d.date, amt: -(Number(d.amount) || 0) }); });
+  return { a: a, cur: a.currency, idxKey: idxKey, idxName: a.currency === 'USD' ? 'S&P500' : 'KOSPI', rows: rows, flows: flows };
+}
+/* 원화 기준으로 바꾸기 (달러 계좌: 그 달 월말 환율, 이번 달은 현재 환율) */
+function toKrw(M) {
+  var fxOf = function (m) { var r = M.rows.filter(function (x) { return x.ym === m; })[0]; return r && r.fx ? r.fx : null; };
+  return { a: M.a, cur: 'KRW', idxKey: M.idxKey, idxName: M.idxName + '(원화)', krwIdx: true,
+    rows: M.rows.map(function (r) { var fx = r.fx || 0; return Object.assign({}, r, { flow: r.flow * fx, value: r.value * fx, idx: r.idx && fx ? r.idx * fx : null }); }),
+    flows: M.flows.map(function (f) { return { d: f.d, amt: f.amt * (fxOf(f.d.slice(0, 7)) || 0) }; }) };
+}
+function allKrw() {
+  var parts = sortedAccounts().map(function (a) { var M = accountMonthly(a.id); return M ? (a.currency === 'USD' ? toKrw(M) : M) : null; }).filter(Boolean);
+  if (!parts.length) return null;
+  var map = {};
+  parts.forEach(function (P) {
+    P.rows.forEach(function (r) {
+      var o = map[r.ym] = map[r.ym] || { ym: r.ym, date: r.date, flow: 0, value: 0, missing: [], live: r.live, override: false };
+      o.flow += r.flow; o.value += r.value; o.missing = o.missing.concat(r.missing);
+    });
+  });
+  var rows = Object.keys(map).sort().map(function (m) {
+    var o = map[m]; o.idx = liveOr('IDX:KOSPI', m).p; return o;
+  });
+  return { a: null, cur: 'KRW', idxKey: 'IDX:KOSPI', idxName: 'KOSPI', rows: rows, flows: [].concat.apply([], parts.map(function (P) { return P.flows; })) };
+}
+
+/* 기간(첫 투자 / 올해)에 대한 수익률 묶음 */
+function perf(M, basis) {
+  var rows = M.rows, yr = today().slice(0, 4);
+  if (!rows.length) return null;
+  var startValue = 0, startIdx = null, startDate = M.flows.reduce(function (m, f) { return !m || f.d < m ? f.d : m; }, '');
+  var prevIdxRow = null;
+  if (basis === 'ytd') {
+    var before = rows.filter(function (r) { return r.ym < yr + '-01'; });
+    rows = rows.filter(function (r) { return r.ym >= yr + '-01'; });
+    if (!rows.length) return null;
+    if (before.length) { startValue = before[before.length - 1].value; startIdx = before[before.length - 1].idx; startDate = (Number(yr) - 1) + '-12-31'; }
+  }
+  if (startIdx === null) {   // 첫 투자 전달 말 지수
+    var pm = addMonths(rows[0].ym, -1), pi = liveOr(M.idxKey, pm).p;
+    startIdx = pi !== null ? (M.krwIdx ? pi * (liveOr('FX:USDKRW', pm).p || 0) : pi) : rows[0].idx;
+    if (basis === 'ytd' && startValue === 0) startDate = rows[0].date.slice(0, 8) + '01';
+  }
+  var tw = StockCalc.twrSeries(rows, startValue);
+  var flowsIn = M.flows.filter(function (f) { return basis !== 'ytd' || f.d >= yr + '-01-01'; });
+  var invested = startValue + rows.reduce(function (s, r) { return s + r.flow; }, 0);
+  var last = rows[rows.length - 1], asOf = today(), V = last.value;
+  var cf = (startValue ? [{ d: startDate, v: -startValue }] : []).concat(flowsIn.map(function (f) { return { d: f.d, v: -f.amt }; })).concat([{ d: asOf, v: V }]);
+  var depFlows = (startValue ? [{ d: startDate, amt: startValue }] : []).concat(flowsIn);
+  var dep = StockCalc.depositValue(depFlows, S.settings.depositRate, asOf);
+  // 같은 돈을 지수에 넣었다면 (그 달 월말 지수로 매수·매도)
+  var units = 0, idxAt = function (d) {
+    var r = M.rows.filter(function (x) { return x.ym === d.slice(0, 7); })[0];
+    return r && r.idx ? r.idx : null;
+  };
+  if (startValue && startIdx) units += startValue / startIdx;
+  depFlows.slice(startValue ? 1 : 0).forEach(function (f) { var lv = idxAt(f.d); if (lv) units += f.amt / lv; });
+  var idxNow = last.idx, idxValue = idxNow ? units * idxNow : null;
+  var idxCf = (startValue ? [{ d: startDate, v: -startValue }] : []).concat(flowsIn.map(function (f) { return { d: f.d, v: -f.amt }; })).concat(idxValue !== null ? [{ d: asOf, v: idxValue }] : []);
+  var days = (Date.parse(asOf) - Date.parse(startDate)) / 86400000;
+  var twr = tw[tw.length - 1], idxChg = startIdx && idxNow ? idxNow / startIdx - 1 : null;
+  return { rows: rows, tw: tw, startIdx: startIdx, startValue: startValue, invested: invested, value: V, profit: V - invested,
+           simple: invested > 0 ? V / invested - 1 : null, twr: twr, twrAnn: StockCalc.annualize(twr, days), idxChg: idxChg,
+           idxAnn: idxChg !== null ? StockCalc.annualize(idxChg, days) : null, xirr: StockCalc.xirr(cf), days: days,
+           deposit: dep, idxValue: idxValue, idxXirr: idxValue !== null ? StockCalc.xirr(idxCf) : null, startDate: startDate };
+}
+/* 연도별 시간가중 vs 지수 */
+function yearly(M) {
+  var out = [], ys = {};
+  M.rows.forEach(function (r) { ys[r.ym.slice(0, 4)] = 1; });
+  var prevVal = 0, prevIdx = null;
+  var pm = addMonths(M.rows[0].ym, -1), pi = liveOr(M.idxKey, pm).p;
+  prevIdx = pi !== null ? (M.krwIdx ? pi * (liveOr('FX:USDKRW', pm).p || 0) : pi) : M.rows[0].idx;
+  Object.keys(ys).sort().forEach(function (y) {
+    var rs = M.rows.filter(function (r) { return r.ym.slice(0, 4) === y; });
+    var tw = StockCalc.twrSeries(rs, prevVal), lr = rs[rs.length - 1];
+    out.push({ y: y, twr: tw[tw.length - 1], idx: prevIdx && lr.idx ? lr.idx / prevIdx - 1 : null, partial: lr.live,
+               flow: rs.reduce(function (s, r) { return s + r.flow; }, 0), value: lr.value });
+    prevVal = lr.value; prevIdx = lr.idx;
+  });
+  return out;
+}
+
+/* 선 그래프: 내 시간가중 vs 지수 (%) */
+function perfChart(P) {
+  var a = P.tw.map(function (v) { return v * 100; }), b = P.rows.map(function (r) { return P.startIdx && r.idx ? (r.idx / P.startIdx - 1) * 100 : null; });
+  var all = a.concat(b.filter(function (x) { return x !== null; })).concat([0]);
+  var mn = Math.min.apply(null, all), mx = Math.max.apply(null, all), sp = (mx - mn) || 1;
+  var W = 640, H = 240, L = 46, R = 10, T = 14, B = 26, n = a.length;
+  var X = function (i) { return L + (n > 1 ? i * (W - L - R) / (n - 1) : 0); }, Y = function (v) { return T + (1 - (v - mn) / sp) * (H - T - B); };
+  var path = function (arr) { var d = '', pen = false; arr.forEach(function (v, i) { if (v === null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1) + ' '; pen = true; }); return d; };
+  var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="bigchart">' +
+    '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(0) + '" y2="' + Y(0) + '" stroke="#c9d1d9"/>' +
+    '<text x="' + (L - 6) + '" y="' + (Y(mx) + 6) + '" text-anchor="end" class="cl">' + fmt(mx, 0) + '%</text>' +
+    '<text x="' + (L - 6) + '" y="' + (Y(0) + 6) + '" text-anchor="end" class="cl">0%</text>' +
+    '<text x="' + (L - 6) + '" y="' + (Y(mn) + 4) + '" text-anchor="end" class="cl">' + fmt(mn, 0) + '%</text>' +
+    '<path d="' + path(b) + '" fill="none" stroke="#9aa4b1" stroke-width="2" stroke-dasharray="6 4"/>' +
+    '<path d="' + path(a) + '" fill="none" stroke="#2f6f5e" stroke-width="2.6"/>' +
+    '<text x="' + L + '" y="' + (H - 4) + '" class="cl">' + P.rows[0].ym + '</text>' +
+    '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end" class="cl">' + P.rows[n - 1].ym + '</text></svg>';
+  return svg;
+}
+
+var CAUTIONS = [
+  ['XIRR (금액가중 연수익률)', '내가 넣고 뺀 날짜와 금액을 모두 반영한 "내 돈의 연 복리 수익률"이라 예금 금리와 바로 비교할 수 있어요.',
+   '투자 기간이 1년 미만이면 숫자가 크게 출렁여요. 최근에 큰돈을 넣었으면 그 돈의 성과가 결과를 좌우해요. 3년 이상부터 의미 있게 보세요.'],
+  ['예금 대비 기회비용', '같은 날 같은 돈을 연 ' + '{rate}' + '% 복리 예금에 넣었다면 지금 얼마인지와 실제 평가액의 차이예요. 계좌가 플러스여도 이 값이 마이너스면 "실질적으로는 손해"예요.',
+   '비교 금리는 이자 세금(15.4%)을 뺀 세후 금리로 넣어야 공정해요. 주식 쪽은 매도 수수료·세금을 빼기 전 평가액이에요.'],
+  ['같은 돈을 지수에 넣었다면', '같은 날 같은 돈으로 KOSPI(미국은 S&P500)를 샀다면 지금 얼마였을지예요. 종목을 고른 실력이 지수보다 나았는지 보여 줘요.',
+   '지수는 그 달 월말 값으로 사고판 것으로 계산한 근사치예요. 지수는 배당이 빠진 값이라 실제 지수 투자보다 조금 낮게 나와요.'],
+  ['시간가중 수익률 (연환산 = 엑셀 "연복리")', '넣고 뺀 돈의 영향을 없앤 "운용 성적표"예요. 지수 변화율과 같은 조건이라 연도별로 지수와 비교하기 좋아요.',
+   '내 돈이 실제로 불어난 정도와는 달라요. 큰돈을 넣은 직후 폭락해도 이 숫자는 괜찮아 보일 수 있어요. 연환산은 1년 이상일 때만 보여 줘요.'],
+  ['단순 수익률', '평가액 ÷ 넣은 돈 − 1. 가장 쉬운 숫자예요.',
+   '기간이 빠져 있어요(1년 10%와 5년 10%가 같게 보임). 판 돈과 배당은 원금에서 빠지므로 매도·배당이 많으면 왜곡돼요. 참고용으로만 보세요.'],
+  ['공통', '배당은 "돌려받은 돈(출금)"으로 넣어 계산해요 (엑셀은 배당이 빠져 장기 수익률이 낮게 나왔음). 과거 월말 평가액은 그 달 실제 종가 × 그 달 말 보유수량이에요.',
+   '이번 달은 진행 중이라 지금 시세로 계산돼요. 달러 계좌의 원화 기준은 월말 환율로 환산한 근사치예요. 증권사 평가액과 다른 달은 월별 표에서 그 줄을 눌러 고칠 수 있어요.']
+];
+
+function viewAnalysis(el) {
+  if (!S.trades.length) { el.innerHTML = '<div class="card muted">거래를 입력하면 수익률을 계산해요.</div>'; return; }
+  if (needMonthly() && !S.monthlyLoading && !S.monthlyErr && S.settings.relayUrl) { fetchMonthly(); return; }
+  var accs = sortedAccounts();
+  if (!S.anAcc || (S.anAcc !== 'ALL' && !acc(S.anAcc))) S.anAcc = accs[0].id;
+  var a = acc(S.anAcc), isUsd = a && a.currency === 'USD', basis = S.anBasis || 'all';
+  var html = '<div class="hold-top"><div class="tabs">' + accs.map(function (x) {
+    return '<button data-an="' + esc(x.id) + '" class="' + (x.id === S.anAcc ? 'on' : '') + '">' + esc(x.name) + '</button>';
+  }).join('') + '<button data-an="ALL" class="' + (S.anAcc === 'ALL' ? 'on' : '') + '">전체</button></div></div>' +
+    '<div class="tabs"><button data-basis="all" class="' + (basis === 'all' ? 'on' : '') + '">첫 투자부터</button>' +
+    '<button data-basis="ytd" class="' + (basis === 'ytd' ? 'on' : '') + '">올해(' + today().slice(0, 4) + ')</button>' +
+    (isUsd ? '<span style="flex:1"></span><button data-cur="USD" class="' + (S.anCur !== 'KRW' ? 'on' : '') + '">달러</button><button data-cur="KRW" class="' + (S.anCur === 'KRW' ? 'on' : '') + '">원화</button>' : '') + '</div>';
+  if (S.monthlyLoading) html += '<div class="notice">월말 시세를 받아 오는 중이에요… (처음 한 번은 20~40초)</div>';
+  if (S.monthlyErr) html += '<div class="notice err">' + esc(S.monthlyErr) + ' <a href="#" id="anRetry">다시 시도</a></div>';
+  if (!S.settings.relayUrl) html += '<div class="notice">설정에서 시세 중계소 주소를 입력해 주세요.</div>';
+  var M = S.anAcc === 'ALL' ? allKrw() : accountMonthly(S.anAcc);
+  if (M && isUsd && S.anCur === 'KRW') M = toKrw(M);
+  var P = M ? perf(M, basis) : null;
+  if (!M || !P) { el.innerHTML = html + '<div class="card muted">이 계좌의 거래가 없거나 ' + (basis === 'ytd' ? '올해 기록이 없어요.' : '계산할 자료가 없어요.') + '</div>'; bindAn(el); return; }
+  var cur = M.cur, rate = Number(S.settings.depositRate) || 0;
+  var pctS = function (v) { return v === null || v === undefined || isNaN(v) ? '-' : pct(v * 100); };
+  var opp = P.value - P.deposit, idxDiff = P.idxValue !== null ? P.value - P.idxValue : null;
+  // ① 대표: XIRR vs 예금
+  html += '<div class="card sum"><div class="muted">내 돈의 연 복리 수익률 (XIRR)' + (P.days < 365 ? ' <span class="tiny up">1년 미만 · 참고만</span>' : '') + '</div>' +
+    '<div class="big num ' + signCls(P.xirr) + '">' + (P.xirr !== null ? '연 ' + pctS(P.xirr) : '-') + '</div>' +
+    '<div class="row"><span class="muted">예금 (세후 연 ' + fmt(rate, 2) + '%)</span><b class="num ' + signCls(P.xirr !== null ? P.xirr * 100 - rate : 0) + '">' +
+    (P.xirr !== null ? (P.xirr * 100 - rate >= 0 ? '+' : '') + fmt(P.xirr * 100 - rate, 2) + '%p' : '-') + '</b></div>' +
+    '<div class="krwbox"><div class="row"><span class="muted">실제 평가액</span><b class="num">' + money(P.value, cur) + '</b></div>' +
+    '<div class="row small"><span class="muted">같은 돈을 예금에 넣었다면</span><span class="num">' + money(P.deposit, cur) + '</span></div>' +
+    '<div class="row"><span class="muted">예금 대비 기회비용</span><b class="num ' + signCls(opp) + '">' + signed(opp, cur) + '</b></div>' +
+    (opp < 0 && P.value > P.invested ? '<div class="tiny up">계좌는 플러스지만 예금보다는 손해예요.</div>' : '') + '</div></div>';
+  // ② 지수에 넣었다면
+  html += '<div class="card"><div class="row"><b>같은 돈을 ' + esc(M.idxName) + '에 넣었다면</b></div>' +
+    '<div class="row small"><span class="muted">가상 지수 평가액</span><span class="num">' + (P.idxValue !== null ? money(P.idxValue, cur) : '-') + '</span></div>' +
+    '<div class="row small"><span class="muted">지수의 연 복리 수익률</span><span class="num">' + (P.idxXirr !== null ? '연 ' + pctS(P.idxXirr) : '-') + '</span></div>' +
+    '<div class="row"><span class="muted">지수 대비 초과수익</span><b class="num ' + signCls(idxDiff) + '">' + (idxDiff !== null ? signed(idxDiff, cur) : '-') + '</b></div></div>';
+  // ③ 시간가중
+  html += '<div class="card"><div class="row"><b>시간가중 수익률 (운용 성적)</b><span class="muted tiny">' + P.rows[0].ym + ' ~ 지금</span></div>' +
+    '<div class="row"><span class="muted">기간 누적</span><b class="num ' + signCls(P.twr) + '">' + pctS(P.twr) + '</b></div>' +
+    '<div class="row small"><span class="muted">연환산 (엑셀 "연복리")</span><span class="num">' + (P.twrAnn !== null ? '연 ' + pctS(P.twrAnn) : '1년 미만') + '</span></div>' +
+    '<div class="row small"><span class="muted">' + esc(M.idxName) + ' 같은 기간</span><span class="num">' + pctS(P.idxChg) + (P.idxAnn !== null ? ' (연 ' + pctS(P.idxAnn) + ')' : '') + '</span></div>' +
+    perfChart(P) + '<div class="muted tiny"><span class="lgdot" style="background:#2f6f5e"></span>내 시간가중 <span class="lgdot" style="background:#9aa4b1"></span>' + esc(M.idxName) + '</div></div>';
+  // ④ 단순 (참고)
+  html += '<div class="card"><div class="row small"><span class="muted">넣은 돈 (매수 − 매도 − 배당' + (P.startValue ? ', 작년 말 평가액 포함' : '') + ')</span><span class="num">' + money(P.invested, cur) + '</span></div>' +
+    '<div class="row small"><span class="muted">누적 수익금액</span><span class="num ' + signCls(P.profit) + '">' + signed(P.profit, cur) + '</span></div>' +
+    '<div class="row small"><span class="muted">단순 수익률 (참고)</span><span class="num">' + pctS(P.simple) + '</span></div></div>';
+  // 연도별
+  var YR = yearly(M);
+  html += '<div class="sec-title">연도별 성적 (시간가중 vs ' + esc(M.idxName) + ')</div><div class="card flow">' + YR.slice().reverse().map(function (y) {
+    return '<div class="flowrow yr"><div><b>' + y.y + '</b>' + (y.partial ? ' <span class="muted tiny">진행 중</span>' : '') + '</div>' +
+      '<div class="num ' + signCls(y.twr) + '">' + pctS(y.twr) + '</div><div class="num bal">' + pctS(y.idx) +
+      (y.idx !== null ? ' <span class="' + signCls(y.twr - y.idx) + '">(' + ((y.twr - y.idx) >= 0 ? '+' : '') + fmt((y.twr - y.idx) * 100, 1) + 'p)</span>' : '') + '</div></div>';
+  }).join('') + '</div>';
+  // 월별 표
+  var canEdit = S.anAcc !== 'ALL' && !(isUsd && S.anCur === 'KRW');
+  var cum = P.startValue;
+  var mrows = P.rows.map(function (r, i) { cum += r.flow; return { r: r, cum: cum, tw: P.tw[i] }; }).reverse();
+  html += '<details class="card mtable"' + (S.anTableOpen ? ' open' : '') + '><summary><b>월별 표</b> <span class="muted small">(엑셀 yield와 같은 모양' + (canEdit ? ' · 줄을 누르면 평가액 수정' : '') + ')</span></summary>' +
+    '<div class="hwrap"><table class="htable mt"><thead><tr><th>월</th><th>입출금</th><th>투자원금</th><th>평가액</th><th>누적수익</th><th>단순</th><th>시간가중</th><th>' + esc(M.idxName) + '</th></tr></thead><tbody>' +
+    mrows.map(function (x) {
+      var r = x.r;
+      return '<tr' + (canEdit ? ' class="tap" data-ovm="' + r.ym + '"' : '') + '><td>' + r.ym + (r.live ? ' <span class="tiny muted">진행 중</span>' : '') +
+        (r.override ? ' <span class="tiny up">수정됨</span>' : '') + (r.missing.length ? ' <span class="tiny up" title="' + esc(r.missing.join(', ')) + '">시세 일부 없음</span>' : '') + '</td>' +
+        '<td class="num">' + (r.flow ? signed(r.flow, cur) : '-') + '</td><td class="num">' + money(x.cum, cur) + '</td><td class="num">' + money(r.value, cur) + '</td>' +
+        '<td class="num ' + signCls(r.value - x.cum) + '">' + signed(r.value - x.cum, cur) + '</td><td class="num">' + (x.cum > 0 ? pctS(r.value / x.cum - 1) : '-') + '</td>' +
+        '<td class="num ' + signCls(x.tw) + '">' + pctS(x.tw) + '</td><td class="num">' + (r.idx ? fmt(r.idx, 2) : '-') + '</td></tr>';
+    }).join('') + '</tbody></table></div></details>';
+  // 실현손익
+  var ry = {};
+  Object.keys(S.calc.positions).forEach(function (k) {
+    var p = S.calc.positions[k], ac = acc(p.accountId); if (!ac) return;
+    if (S.anAcc !== 'ALL' && p.accountId !== S.anAcc) return;
+    Object.keys(p.realizedByYear).forEach(function (y) {
+      var o = ry[y] = ry[y] || { KRW: 0, USD: 0, list: [] };
+      o[ac.currency] += p.realizedByYear[y];
+      o.list.push({ s: stk(p.stockId), a: ac, v: p.realizedByYear[y] });
+    });
+  });
+  html += '<div class="sec-title">연도별 실현손익 (세금 신고 참고)</div>' + (Object.keys(ry).length ? Object.keys(ry).sort().reverse().map(function (y) {
+    var o = ry[y];
+    return '<details class="card"><summary class="row"><b>' + y + '</b><span class="num">' +
+      [o.KRW ? '<span class="' + signCls(o.KRW) + '">' + signed(o.KRW, 'KRW') + '</span>' : '', o.USD ? '<span class="' + signCls(o.USD) + '">' + signed(o.USD, 'USD') + '</span>' : ''].filter(Boolean).join(' · ') +
+      '</span></summary>' + o.list.sort(function (p, q) { return q.v - p.v; }).map(function (x) {
+        return '<div class="row small"><span>' + esc(x.s ? x.s.name : '?') + ' <span class="muted tiny">' + esc(x.a.name) + '</span></span><span class="num ' + signCls(x.v) + '">' + signed(x.v, x.a.currency) + '</span></div>';
+      }).join('') + '</details>';
+  }).join('') : '<div class="card muted">매도 기록이 없어요.</div>');
+  // 주의사항
+  html += '<details class="card cautions"><summary><b>📌 수익률 해석할 때 주의사항</b></summary>' + CAUTIONS.map(function (c) {
+    return '<div class="cau"><b>' + esc(c[0]) + '</b><div class="small">' + esc(c[1].replace('{rate}', fmt(rate, 2))) + '</div><div class="small muted">⚠ ' + esc(c[2]) + '</div></div>';
+  }).join('') + '</details>';
+  html += '<div class="muted tiny" style="margin:4px 4px 12px">월말 시세: ' + (S.monthly && S.monthly.time ? esc(S.monthly.time) + ' 받음 · 지난달까지 자동 마감' : '없음') +
+    ' · <a href="#" id="anRefetch">다시 받기</a> · 예금 금리는 설정에서 변경</div>';
+  el.innerHTML = html;
+  bindAn(el);
+}
+function bindAn(el) {
+  var mt = el.querySelector('details.mtable');
+  if (mt) mt.addEventListener('toggle', function () { S.anTableOpen = mt.open; });
+  Array.prototype.forEach.call(el.querySelectorAll('[data-an]'), function (b) { b.onclick = function () { S.anAcc = b.dataset.an; render(); }; });
+  Array.prototype.forEach.call(el.querySelectorAll('[data-basis]'), function (b) { b.onclick = function () { S.anBasis = b.dataset.basis; render(); }; });
+  Array.prototype.forEach.call(el.querySelectorAll('[data-cur]'), function (b) { b.onclick = function () { S.anCur = b.dataset.cur; render(); }; });
+  if ($('anRetry')) $('anRetry').onclick = function (e) { e.preventDefault(); S.monthlyErr = ''; fetchMonthly(true); };
+  if ($('anRefetch')) $('anRefetch').onclick = function (e) { e.preventDefault(); S.monthlyErr = ''; fetchMonthly(true); };
+  Array.prototype.forEach.call(el.querySelectorAll('[data-ovm]'), function (n) {
+    n.onclick = function () {
+      var m = n.dataset.ovm, key = S.anAcc + '|' + m, a = acc(S.anAcc);
+      var M = accountMonthly(S.anAcc), r = M.rows.filter(function (x) { return x.ym === m; })[0];
+      var v = prompt(m + ' 월말 평가액 (' + (a.currency === 'USD' ? '$' : '원') + ')\n자동 계산: ' + money(r.auto, a.currency) +
+        '\n증권사 값으로 고치려면 숫자를 넣고, 자동으로 되돌리려면 비워 두세요.', r.override ? String(r.value) : '');
+      if (v === null) return;
+      S.settings.overrides = S.settings.overrides || {};
+      var n2 = parseNum(v);
+      if (v.trim() === '') delete S.settings.overrides[key];
+      else if (n2 >= 0) S.settings.overrides[key] = n2;
+      else { toast('숫자로 넣어 주세요'); return; }
+      DB.setKV('settings', S.settings).then(function () { toast('저장했어요'); render(); });
+    };
+  });
+}
+
 /* =========================== 백업 =========================== */
 function backupData() {
   return { app: 'uri-stock-app', version: 1, exportedAt: new Date().toISOString(), appVersion: APP_VERSION,
@@ -2097,13 +2476,13 @@ function wipeAll() {
 
 /* =========================== 시작 =========================== */
 function loadAll() {
-  return Promise.all([DB.all('accounts'), DB.all('stocks'), DB.all('trades'), DB.getKV('settings'), DB.getKV('prices'), DB.getKV('hist'), DB.all('fx'), DB.all('cash'), DB.all('div')])
+  return Promise.all([DB.all('accounts'), DB.all('stocks'), DB.all('trades'), DB.getKV('settings'), DB.getKV('prices'), DB.getKV('hist'), DB.all('fx'), DB.all('cash'), DB.all('div'), DB.getKV('monthly')])
     .then(function (r) {
       S.accounts = r[0] || []; S.stocks = r[1] || []; S.trades = r[2] || [];
       S.settings = Object.assign({}, DEFAULT_SETTINGS, r[3] || {});
       S.prices = r[4] || { time: '', quotes: {} };
       S.hist = r[5] || {};
-      S.fx = r[6] || []; S.cash = r[7] || []; S.div = r[8] || [];
+      S.fx = r[6] || []; S.cash = r[7] || []; S.div = r[8] || []; S.monthly = r[9] || {}; S.monthlyErr = '';
       S.holdSort = S.settings.holdSort || 'value';
       if (!S.accounts.length) {
         S.accounts = [
@@ -2132,7 +2511,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(function () {});
 }
 window.__app = { S: S, DB: DB };   // 시험용
-window.__test = { holdingsOf: holdingsOf, backupData: backupData, usdKrw: usdKrw };
+window.__test = { holdingsOf: holdingsOf, backupData: backupData, usdKrw: usdKrw, accountMonthly: accountMonthly, perf: perf, splitFactorAfter: splitFactorAfter, allKrw: allKrw, toKrw: toKrw, yearly: yearly };
 })();
 </script>
 </body>
