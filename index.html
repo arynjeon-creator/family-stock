@@ -714,8 +714,8 @@ function viewSettings(el) {
     '<div class="sec-title">백업 · 기기 옮기기</div><div class="card">' +
     '<div class="muted small" style="margin-bottom:6px">이 기기 데이터: 계좌 ' + S.accounts.length + ' · 종목 ' + S.stocks.length + ' · 거래 ' + S.trades.length + '건</div>' +
     '<button class="btn" id="bExport">백업 파일 만들기 (다운로드)</button>' +
-    (navigator.canShare ? '<button class="btn ghost" id="bShare">백업 파일 보내기 (카톡·드라이브)</button>' : '') +
-    '<button class="btn ghost" id="bImport">백업 불러오기</button><input type="file" id="bFile" accept=".json,application/json" hidden>' +
+    (navigator.canShare ? '<button class="btn ghost" id="bShare">백업 파일 보내기 (카톡·드라이브, .txt)</button>' : '') +
+    '<button class="btn ghost" id="bImport">백업 불러오기</button><input type="file" id="bFile" accept=".json,.txt,application/json,text/plain" hidden>' +
     '<div class="muted small" style="margin-top:8px">입력은 한 기기에서만 하고, 다른 기기로는 이 백업 파일로 옮겨요. 불러오면 그 기기의 데이터가 <b>파일 내용으로 전부 바뀝니다.</b></div></div>' +
     '<div class="sec-title">기타</div><div class="card"><div class="muted small">앱 버전: ' + esc(APP_VERSION) + '</div>' +
     '<button class="btn danger" id="bWipe">이 기기의 모든 데이터 지우기</button></div></div>';
@@ -1110,13 +1110,21 @@ function exportBackup(share) {
   var text = JSON.stringify(backupData(), null, 1);
   var name = backupName();
   if (share) {
-    var file = new File([text], name, { type: 'application/json' });
+    // 안드로이드 크롬은 .json 파일 공유를 막아 둠 → 같은 내용을 .txt 로 보냄 (불러오기는 둘 다 가능)
+    var file = new File([text], name.replace(/\.json$/, '.txt'), { type: 'text/plain' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: name }).catch(function () {});
+      navigator.share({ files: [file] }).catch(function (e) {
+        if (e && e.name === 'AbortError') return;          // 사용자가 취소
+        toast('보내기 실패: 다운로드로 저장합니다');
+        downloadText(text, name);
+      });
       return;
     }
     toast('이 기기에서는 보내기를 지원하지 않아요. 다운로드로 저장합니다.');
   }
+  downloadText(text, name);
+}
+function downloadText(text, name) {
   var a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   a.download = name; document.body.appendChild(a); a.click();
