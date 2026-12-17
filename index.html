@@ -125,6 +125,34 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
 .htable .x { display:none; }
 .hcards { display:block; }
 
+/* 2단계: 보유 현황 */
+.tiny { font-size:11px; }
+.hold-top { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+.hold-top .tabs { flex:1; margin:0; }
+.sortsel { min-height:36px; border:1px solid var(--line); border-radius:18px; background:#fff; padding:0 10px; font-size:13px; color:var(--sub); }
+.card.sum .big { font-size:24px; font-weight:800; margin:2px 0 6px; }
+.card.sum .row + .row { margin-top:2px; }
+.hcard .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hcard .spark { display:block; margin:6px 0 4px; }
+.htable td.c, .htable th.c { text-align:center; }
+.sparkcell { width:100px; } .sparkcell svg { display:block; }
+.htable tr.closed td { color:var(--sub); }
+.htable .x2 { display:none; }
+.w52bar { position:relative; height:6px; background:linear-gradient(90deg,#cfe0f6,#f6d0cd); border-radius:3px; margin:6px 0 4px; }
+.w52bar i { position:absolute; top:-4px; width:14px; height:14px; border-radius:50%; background:var(--ink); border:2px solid #fff;
+            transform:translateX(-50%); box-shadow:0 0 0 1px rgba(0,0,0,.15); }
+td .w52bar { min-width:70px; margin:4px 0 2px; }
+.w52 { margin-top:8px; }
+.bigchart { width:100%; height:auto; display:block; margin:4px 0; }
+.bigchart .cl { font-size:19px; fill:#6b7280; }
+.donut-wrap { display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+.donut { width:150px; height:150px; flex:0 0 150px; margin:auto; }
+.donut .dl { font-size:12px; fill:#6b7280; } .donut .dv { font-size:16px; font-weight:800; fill:#1d2330; }
+.legend { flex:1; min-width:220px; }
+.legend .lg { display:grid; grid-template-columns:14px 1fr auto 52px; gap:8px; align-items:center; font-size:13px; padding:3px 0; }
+.legend .lg i { width:12px; height:12px; border-radius:3px; }
+.legend .lg b { text-align:right; }
+
 /* ---------- 태블릿 세로 (768px~) ---------- */
 @media (min-width:768px) {
   main { padding:16px 20px; }
@@ -135,7 +163,8 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
   .form-narrow { max-width:520px; }
 }
 .hwrap { overflow-x:auto; border-radius:var(--r); }
-@container (min-width:880px) { .htable .x { display:table-cell; } }
+@container (min-width:700px) { .htable .x2 { display:table-cell; } }
+@container (min-width:980px) { .htable .x { display:table-cell; } }
 
 /* ---------- 태블릿 가로 (1024px~): 왼쪽 메뉴 + 목록 + 상세 ---------- */
 @media (min-width:1024px) {
@@ -253,15 +282,15 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '1단계 v1.0 (2026-12-17)';
+var APP_VERSION = '2단계 v2.0 (2026-12-17)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
   '소재', '에너지', '유틸리티', '부동산', 'ETF', '원자재', '기타'];
 var DIVS = { NONE: '없음', M: '월배당', Q1: '1·4·7·10월', Q2: '2·5·8·11월', Q3: '3·6·9·12월' };
-var DEFAULT_SETTINGS = { relayUrl: '', goldBuyRate: 0.27, goldSellRate: 0.27, lastAccountId: '' };
+var DEFAULT_SETTINGS = { relayUrl: '', goldBuyRate: 0.27, goldSellRate: 0.27, lastAccountId: '', holdSort: 'value' };
 
-var S = { accounts: [], stocks: [], trades: [], settings: {}, prices: { time: '', quotes: {} },
+var S = { accounts: [], stocks: [], trades: [], settings: {}, prices: { time: '', quotes: {} }, hist: {}, holdSort: 'value',
           route: 'home', holdAcc: '', showClosed: false, calc: null, detail: [],
           tf: { acc: '', stock: '', year: '' } };
 var $ = function (id) { return document.getElementById(id); };
@@ -361,10 +390,10 @@ function rates(account, stock) {
 function tradeAmount(t) { return t.side === 'SPLIT' ? 0 : t.price * t.qty; }
 
 /* =========================== 시세 중계소 =========================== */
-function fetchQuotes(keys) {
+function fetchQuotes(keys, withHist) {
   var url = (S.settings.relayUrl || '').trim();
   if (!url) return Promise.reject(new Error('설정에서 시세 중계소 주소를 먼저 입력하세요'));
-  return fetch(url + '?t=' + encodeURIComponent(keys.join(',')))
+  return fetch(url + '?' + (withHist ? 'hist=1&' : '') + 't=' + encodeURIComponent(keys.join(',')))
     .then(function (r) { return r.json(); })
     .then(function (j) { if (!j.ok) throw new Error(j.error || '시세 오류'); return j; });
 }
@@ -372,11 +401,13 @@ function saveQuotes(j) {
   Object.keys(j.quotes).forEach(function (k) {
     var q = j.quotes[k];
     if (q.price !== null && q.price !== undefined) {
-      S.prices.quotes[k] = { price: q.price, change: q.change, changePct: q.changePct, name: q.name, time: j.time };
+      S.prices.quotes[k] = { price: q.price, change: q.change, changePct: q.changePct, name: q.name,
+                             high52: q.high52, low52: q.low52, time: j.time };
     }
+    if (q.hist && q.hist.length) S.hist[k] = { date: today(), data: q.hist };
   });
   S.prices.time = j.time;
-  return DB.setKV('prices', S.prices);
+  return Promise.all([DB.setKV('prices', S.prices), DB.setKV('hist', S.hist)]);
 }
 function refreshPrices(silent) {
   if (!S.settings.relayUrl) { if (!silent) toast('설정에서 시세 중계소 주소를 입력하세요'); return Promise.resolve(); }
@@ -385,8 +416,12 @@ function refreshPrices(silent) {
     var p = S.calc.positions[k]; var s = stk(p.stockId);
     if (s && p.qty > 0) keys[stockKey(s)] = 1;
   });
+  // 과거 1년 가격은 하루 한 번만 (없는 종목이 있거나 날짜가 바뀌었을 때)
+  var list = Object.keys(keys);
+  var needHist = list.some(function (k) { return !S.hist[k] || S.hist[k].date !== today(); }) ||
+    !S.hist['FX:USDKRW'] || S.hist['FX:USDKRW'].date !== today();
   $('btnRefresh').classList.add('spin');
-  return fetchQuotes(Object.keys(keys))
+  return fetchQuotes(list, needHist)
     .then(saveQuotes)
     .then(function () { render(); if (!silent) toast('시세를 새로 불러왔어요'); })
     .catch(function (e) { if (!silent) toast('시세 실패: ' + e.message); renderPriceTime(); })
@@ -503,63 +538,262 @@ function viewHome(el) {
 }
 
 /* ----- 보유 ----- */
+var PALETTE = ['#2f6f5e', '#e07b39', '#3d7cc9', '#c9a227', '#8e5bb5', '#d1495b', '#5aa469', '#7a8b99',
+  '#b5651d', '#4bb3c4', '#a3b18a', '#e6a0c4', '#6d597a', '#9c6644', '#bbbbbb'];
+var SORTS = { value: '평가금액 큰 순', rate: '수익률 높은 순', change: '오늘 등락률 순', name: '이름 순' };
+
+function fxRate() { var q = S.prices.quotes['FX:USDKRW']; return q ? q.price : null; }
+
+/* 종목 하나의 평가 (엑셀 종합 시트와 같은 방식: 매도비용 차감) */
+function valuate(p, s, a) {
+  var q = quoteOf(s), r = rates(a, s);
+  var v = { p: p, s: s, a: a, q: q, cur: a.currency, price: q ? q.price : null, gross: null, sellCost: null,
+            value: null, pnl: null, rate: null, dayChange: null, weight: null, krw: null };
+  if (v.price !== null && p.qty > 0) {
+    v.gross = v.price * p.qty;
+    v.sellCost = v.gross * (Number(r.sell) || 0) / 100;
+    v.value = v.gross - v.sellCost;
+    v.pnl = v.value - p.cost;
+    v.rate = p.cost > 0 ? v.pnl / p.cost * 100 : null;
+    v.dayChange = q.change !== null && q.change !== undefined ? q.change * p.qty : null;
+    var fx = fxRate();
+    v.krw = a.currency === 'USD' ? (fx ? v.value * fx : null) : v.value;
+  }
+  return v;
+}
+
+/* 계좌(또는 전체)의 종목 목록 + 합계 + 비중 */
+function holdingsOf(accId, withClosed) {
+  var all = accId === 'ALL';
+  var rows = Object.keys(S.calc.positions).map(function (k) { return S.calc.positions[k]; })
+    .filter(function (p) { return (all || p.accountId === accId) && (withClosed || p.qty > 0) && acc(p.accountId) && stk(p.stockId); })
+    .map(function (p) { return valuate(p, stk(p.stockId), acc(p.accountId)); });
+  var held = rows.filter(function (v) { return v.p.qty > 0; });
+  var key = all ? 'krw' : 'value';
+  var tot = { value: 0, cost: 0, day: 0, krw: 0, missing: 0 };
+  held.forEach(function (v) {
+    if (v[key] === null) { tot.missing++; return; }
+    tot.value += v.value; tot.cost += v.p.cost; tot.krw += v.krw || 0;
+    if (v.dayChange !== null) tot.day += all ? (v.cur === 'USD' ? v.dayChange * (fxRate() || 0) : v.dayChange) : v.dayChange;
+  });
+  var base = all ? tot.krw : tot.value;
+  held.forEach(function (v) { v.weight = v[key] !== null && base > 0 ? v[key] / base * 100 : null; });
+  return { rows: rows, held: held, tot: tot, all: all };
+}
+
+function sortRows(rows, how) {
+  var val = function (v) { return S.holdAcc === 'ALL' ? v.krw : v.value; };
+  return rows.slice().sort(function (x, y) {
+    var hx = x.p.qty > 0, hy = y.p.qty > 0;
+    if (hx !== hy) return hy - hx;                       // 보유 중인 종목 먼저
+    if (how === 'name') return x.s.name.localeCompare(y.s.name, 'ko');
+    var f = how === 'rate' ? function (v) { return v.rate; } : how === 'change' ? function (v) { return v.q ? v.q.changePct : null; } : val;
+    var a = f(x), b = f(y);
+    if (a === null || a === undefined) return 1;
+    if (b === null || b === undefined) return -1;
+    return b - a;
+  });
+}
+
+/* 과거가격 + 오늘 현재가를 이어 붙인 시계열 */
+function seriesOf(s, days) {
+  var k = stockKey(s), h = S.hist[k], q = quoteOf(s);
+  var data = h && h.data ? h.data.slice() : [];
+  var d0 = today();
+  if (q && q.price !== null && q.price !== undefined) {
+    var qd = (q.time || '').slice(0, 10) || d0;
+    if (data.length && data[data.length - 1][0] >= qd) data[data.length - 1] = [data[data.length - 1][0], q.price];
+    else data.push([qd, q.price]);
+  }
+  if (days) {
+    var since = new Date(Date.now() - days * 86400000); since.setMinutes(since.getMinutes() - since.getTimezoneOffset());
+    var sd = since.toISOString().slice(0, 10);
+    data = data.filter(function (x) { return x[0] >= sd; });
+  }
+  return data;
+}
+function hiLo(s) {
+  var q = quoteOf(s);
+  var hi = q && q.high52 !== null && q.high52 !== undefined ? q.high52 : null;
+  var lo = q && q.low52 !== null && q.low52 !== undefined ? q.low52 : null;
+  if (hi === null || lo === null) {
+    var d = seriesOf(s, 365).map(function (x) { return x[1]; });
+    if (d.length) { hi = Math.max.apply(null, d); lo = Math.min.apply(null, d); }
+  }
+  if (q && hi !== null) { hi = Math.max(hi, q.price); lo = Math.min(lo, q.price); }
+  return { hi: hi, lo: lo };
+}
+
+/* 작은 선 그래프 (스파크라인) */
+function sparkSvg(data, w, h) {
+  w = w || 120; h = h || 32;
+  if (data.length < 2) return '<span class="muted small">추이 없음</span>';
+  var v = data.map(function (x) { return x[1]; });
+  var mn = Math.min.apply(null, v), mx = Math.max.apply(null, v), sp = (mx - mn) || 1;
+  var d = v.map(function (y, i) {
+    return (i ? 'L' : 'M') + (1 + i * (w - 2) / (v.length - 1)).toFixed(1) + ' ' + (h - 2 - (y - mn) / sp * (h - 4)).toFixed(1);
+  }).join(' ');
+  var col = v[v.length - 1] >= v[0] ? 'var(--up)' : 'var(--down)';
+  return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" width="100%" height="' + h + '">' +
+    '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>';
+}
+
+/* 상세 그래프: 종가 선 + 평단가 점선 */
+function bigChart(data, avg, cur) {
+  if (data.length < 2) return '<div class="card muted">과거 가격이 아직 없어요. 상단 ⟳ 를 눌러 주세요.</div>';
+  var W = 640, H = 250, L = 8, R = 8, T = 28, B = 32;
+  var v = data.map(function (x) { return x[1]; });
+  var mn = Math.min.apply(null, v), mx = Math.max.apply(null, v);
+  var avgIn = avg > 0 && avg >= mn - (mx - mn) * 0.5 && avg <= mx + (mx - mn) * 0.5;
+  if (avgIn) { mn = Math.min(mn, avg); mx = Math.max(mx, avg); }
+  var sp = (mx - mn) || 1;
+  var X = function (i) { return L + i * (W - L - R) / (v.length - 1); };
+  var Y = function (y) { return T + (1 - (y - mn) / sp) * (H - T - B); };
+  var path = v.map(function (y, i) { return (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(y).toFixed(1); }).join(' ');
+  var up = v[v.length - 1] >= v[0], col = up ? '#d93025' : '#1a63d6';
+  var area = path + ' L' + X(v.length - 1).toFixed(1) + ' ' + (H - B) + ' L' + X(0).toFixed(1) + ' ' + (H - B) + ' Z';
+  var iMax = v.indexOf(Math.max.apply(null, v)), iMin = v.indexOf(Math.min.apply(null, v));
+  var lab = function (i, txt, below) {
+    var x = Math.min(Math.max(X(i), 80), W - 80), y = Y(v[i]);
+    if (below) y = (y + 24 > H - B + 2) ? y - 10 : y + 24;   // 아래 날짜와 겹치면 위로
+    else y = (y - 10 < 18) ? y + 24 : y - 10;                 // 위 끝에 닿으면 아래로
+    return '<text x="' + x + '" y="' + y + '" text-anchor="middle" class="cl">' + txt + '</text>';
+  };
+  var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="bigchart">' +
+    '<path d="' + area + '" fill="' + col + '" opacity=".07"/>' +
+    '<path d="' + path + '" fill="none" stroke="' + col + '" stroke-width="2"/>';
+  if (avgIn) {
+    svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(avg) + '" y2="' + Y(avg) + '" stroke="#6b7280" stroke-dasharray="5 4"/>' +
+      '<text x="' + (W - R - 2) + '" y="' + (Y(avg) - 5) + '" text-anchor="end" class="cl">평단 ' + priceTxt(avg, cur) + '</text>';
+  }
+  svg += lab(iMax, '최고 ' + priceTxt(v[iMax], cur), false) + lab(iMin, '최저 ' + priceTxt(v[iMin], cur), true) +
+    '<text x="' + L + '" y="' + (H - 4) + '" class="cl">' + data[0][0] + '</text>' +
+    '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end" class="cl">' + data[data.length - 1][0] + '</text></svg>';
+  if (avg > 0 && !avgIn) {
+    svg += '<div class="muted small">평단 ' + priceTxt(avg, cur) + ' 은 그래프 범위 ' + (avg > mx ? '위' : '아래') + '에 있어요 (' +
+      pct((v[v.length - 1] / avg - 1) * 100) + ')</div>';
+  }
+  return svg;
+}
+
+/* 52주 위치 막대 */
+function w52Bar(s, cur, compact) {
+  var hl = hiLo(s), q = quoteOf(s);
+  if (hl.hi === null || !q || hl.hi <= hl.lo) return compact ? '-' : '<div class="muted small">52주 정보 없음</div>';
+  var pos = (q.price - hl.lo) / (hl.hi - hl.lo) * 100;
+  var bar = '<div class="w52bar"><i style="left:' + pos.toFixed(1) + '%"></i></div>';
+  if (compact) return bar + '<div class="muted tiny">' + Math.round(pos) + '%</div>';
+  return '<div class="w52"><div class="row small"><span class="muted">52주 최저 ' + priceTxt(hl.lo, cur) + '</span>' +
+    '<span class="muted">최고 ' + priceTxt(hl.hi, cur) + '</span></div>' + bar +
+    '<div class="muted small right">최고가 대비 ' + pct((q.price / hl.hi - 1) * 100) + '</div></div>';
+}
+
+/* 섹터 비중 도넛 */
+function sectorDonut(held, all) {
+  var key = all ? 'krw' : 'value', sums = {}, total = 0;
+  held.forEach(function (v) {
+    if (v[key] === null) return;
+    var sec = v.s.sector || '미지정';
+    sums[sec] = (sums[sec] || 0) + v[key]; total += v[key];
+  });
+  var secs = Object.keys(sums).sort(function (a, b) { return sums[b] - sums[a]; });
+  if (!secs.length || total <= 0) return '';
+  var R = 60, C = 2 * Math.PI * R, off = 0, cur = all ? 'KRW' : held[0].cur;
+  var arcs = secs.map(function (sec, i) {
+    var len = sums[sec] / total * C;
+    var el = '<circle r="' + R + '" cx="80" cy="80" fill="none" stroke="' + PALETTE[i % PALETTE.length] + '" stroke-width="26" ' +
+      'stroke-dasharray="' + len.toFixed(2) + ' ' + (C - len).toFixed(2) + '" stroke-dashoffset="' + (-off).toFixed(2) + '" transform="rotate(-90 80 80)"/>';
+    off += len; return el;
+  }).join('');
+  var legend = secs.map(function (sec, i) {
+    return '<div class="lg"><i style="background:' + PALETTE[i % PALETTE.length] + '"></i><span>' + esc(sec) + '</span>' +
+      '<span class="num muted">' + money(sums[sec], cur) + '</span><b class="num">' + fmt(sums[sec] / total * 100, 1) + '%</b></div>';
+  }).join('');
+  return '<div class="sec-title">섹터 비중' + (all ? ' (원화 환산)' : '') + '</div><div class="card donut-wrap">' +
+    '<svg viewBox="0 0 160 160" class="donut">' + arcs + '<text x="80" y="76" text-anchor="middle" class="dl">' + secs.length + '개 섹터</text>' +
+    '<text x="80" y="96" text-anchor="middle" class="dv">' + held.length + '종목</text></svg><div class="legend">' + legend + '</div></div>' +
+    (sums['미지정'] ? '<div class="muted small" style="margin:-4px 4px 10px">"미지정"은 종목 관리에서 섹터를 정하면 나뉘어요.</div>' : '');
+}
+
 function viewHold(el) {
   var accs = sortedAccounts();
-  if (!S.holdAcc || !acc(S.holdAcc)) S.holdAcc = accs.length ? accs[0].id : '';
-  var a = acc(S.holdAcc);
-  var html = '<div class="tabs">' + accs.map(function (x) {
-    return '<button data-acc="' + esc(x.id) + '" class="' + (x.id === S.holdAcc ? 'on' : '') + '">' + esc(x.name) + '</button>';
-  }).join('') + '</div>';
-  var rows = Object.keys(S.calc.positions).map(function (k) { return S.calc.positions[k]; })
-    .filter(function (p) { return p.accountId === S.holdAcc && (S.showClosed || p.qty > 0); })
-    .map(function (p) {
-      var s = stk(p.stockId) || { name: '?', ticker: '', type: 'KR' }, q = quoteOf(s);
-      var price = q ? q.price : null;
-      var value = price !== null && p.qty > 0 ? price * p.qty : null;
-      var rate = price !== null && p.avg > 0 ? (price / p.avg - 1) * 100 : null;
-      return { p: p, s: s, q: q, price: price, value: value, rate: rate };
-    })
-    .sort(function (x, y) { return (y.p.qty > 0) - (x.p.qty > 0) || (y.p.cost - x.p.cost); });
+  if (!S.holdAcc || (S.holdAcc !== 'ALL' && !acc(S.holdAcc))) S.holdAcc = accs.length ? accs[0].id : 'ALL';
+  var all = S.holdAcc === 'ALL';
+  var H = holdingsOf(S.holdAcc, S.showClosed);
+  var cur = all ? 'KRW' : acc(S.holdAcc).currency;
+  var rows = sortRows(H.rows, S.holdSort);
+  var t = H.tot, fx = fxRate();
 
-  if (!a) { el.innerHTML = html + '<div class="card muted">계좌가 없습니다.</div>'; return; }
-  var cur = a.currency;
-  var totCost = 0, totValue = 0, allPriced = true;
-  rows.forEach(function (r) { if (r.p.qty > 0) { totCost += r.p.cost; if (r.value === null) allPriced = false; else totValue += r.value; } });
-  html += '<div class="card"><div class="row"><span class="muted">투자금액(매수원가)</span><b class="num">' + money(totCost, cur) + '</b></div>' +
-    '<div class="row"><span class="muted">평가금액' + (allPriced ? '' : ' (시세 없는 종목 제외)') + '</span><b class="num">' + money(totValue, cur) + '</b></div>' +
-    (allPriced && totCost > 0 ? '<div class="row"><span class="muted">단순 수익률</span><b class="num ' + signCls(totValue - totCost) + '">' +
-      pct((totValue / totCost - 1) * 100) + '</b></div>' : '') +
-    '<div class="muted small" style="margin-top:4px">매도수수료 차감 평가·비중·스파크라인은 2단계에서 추가됩니다.</div></div>';
+  var html = '<div class="hold-top"><div class="tabs">' + accs.map(function (x) {
+    return '<button data-acc="' + esc(x.id) + '" class="' + (x.id === S.holdAcc ? 'on' : '') + '">' + esc(x.name) + '</button>';
+  }).join('') + '<button data-acc="ALL" class="' + (all ? 'on' : '') + '">전체</button></div>' +
+    '<select id="hSort" class="sortsel">' + Object.keys(SORTS).map(function (k) {
+      return '<option value="' + k + '"' + (S.holdSort === k ? ' selected' : '') + '>' + SORTS[k] + '</option>';
+    }).join('') + '</select></div>';
+
+  // 요약 카드
+  if (all) {
+    var byAcc = accs.map(function (a) {
+      var h = holdingsOf(a.id, false);
+      var krw = a.currency === 'USD' ? (fx ? h.tot.value * fx : null) : h.tot.value;
+      return '<div class="row small"><span class="muted">' + esc(a.name) + (a.currency === 'USD' ? ' ($' + fmt(h.tot.value, 2) + ')' : '') +
+        '</span><span class="num">' + (krw === null ? '환율 없음' : money(krw, 'KRW')) + '</span></div>';
+    }).join('');
+    html += '<div class="card sum"><div class="muted">총 평가금액 (원화 환산)</div><div class="big num">' + money(t.krw, 'KRW') + '</div>' +
+      '<div class="row small"><span class="muted">오늘 등락 (원화 환산)</span><span class="num ' + signCls(t.day) + '">' + signed(t.day, 'KRW') + '</span></div>' +
+      byAcc + '<div class="muted tiny" style="margin-top:6px">환율 ' + (fx ? fmt(fx, 2) + '원' : '없음') +
+      ' 기준 · 미국 주식의 원화 기준 수익률은 3단계(환전 관리)에서 추가돼요.</div></div>';
+  } else {
+    html += '<div class="card sum"><div class="muted">평가금액 <span class="tiny">(예상 매도비용 차감)</span></div>' +
+      '<div class="big num">' + money(t.value, cur) + '</div>' +
+      '<div class="row"><span class="muted">평가손익</span><b class="num ' + signCls(t.value - t.cost) + '">' + signed(t.value - t.cost, cur) +
+      ' (' + (t.cost > 0 ? pct((t.value - t.cost) / t.cost * 100) : '-') + ')</b></div>' +
+      '<div class="row small"><span class="muted">투자금액</span><span class="num">' + money(t.cost, cur) + '</span></div>' +
+      '<div class="row small"><span class="muted">오늘 등락</span><span class="num ' + signCls(t.day) + '">' + signed(t.day, cur) + '</span></div>' +
+      (t.missing ? '<div class="muted tiny">시세 없는 ' + t.missing + '종목은 합계에서 빠졌어요. 상단 ⟳ 를 눌러 보세요.</div>' : '') + '</div>';
+  }
 
   if (!rows.length) {
     html += '<div class="card muted">보유 종목이 없어요.</div>';
   } else {
     // 휴대폰: 카드
-    html += '<div class="hcards">' + rows.map(function (r) {
-      return '<div class="card tap" data-pos="' + esc(r.p.key) + '">' +
-        '<div class="row"><b>' + esc(r.s.name) + (r.p.qty > 0 ? '' : ' <span class="muted small">(매도완료)</span>') + '</b>' +
-        '<b class="num">' + (r.price !== null ? priceTxt(r.price, cur) : '-') + '</b></div>' +
-        '<div class="row muted small"><span>' + fmtQty(r.p.qty) + unitOf(r.s) + ' · 평단 ' + priceTxt(r.p.avg, cur) + '</span>' +
-        '<span class="num ' + signCls(r.q && r.q.changePct) + '">' + (r.q ? pct(r.q.changePct) : '') + '</span></div>' +
-        '<div class="row small"><span class="muted">' + (r.p.qty > 0 ? '평가 ' + (r.value !== null ? money(r.value, cur) : '-') : '실현 ' + signed(r.p.realized, cur)) + '</span>' +
-        '<span class="num ' + signCls(r.rate) + '">' + (r.p.qty > 0 ? pct(r.rate) : '') + '</span></div></div>';
+    html += '<div class="hcards">' + rows.map(function (v) {
+      var c = v.cur, closed = v.p.qty <= 0;
+      return '<div class="card tap hcard" data-pos="' + esc(v.p.key) + '">' +
+        '<div class="row"><b class="nm">' + esc(v.s.name) + (all ? ' <span class="muted tiny">' + esc(v.a.name) + '</span>' : '') +
+        (closed ? ' <span class="muted small">(매도완료)</span>' : '') + '</b>' +
+        '<span class="num"><b>' + (v.price !== null ? priceTxt(v.price, c) : '-') + '</b> <span class="small ' + signCls(v.q && v.q.changePct) + '">' +
+        (v.q ? pct(v.q.changePct) : '') + '</span></span></div>' +
+        (closed ? '' : sparkSvg(seriesOf(v.s, 30), 300, 34)) +
+        '<div class="row muted small"><span>' + fmtQty(v.p.qty) + unitOf(v.s) + ' · 평단 ' + priceTxt(v.p.avg, c) + '</span>' +
+        (closed ? '<span class="num ' + signCls(v.p.realized) + '">실현 ' + signed(v.p.realized, c) + '</span>' :
+          '<span>비중 <b class="num">' + (v.weight !== null ? fmt(v.weight, 1) + '%' : '-') + '</b></span>') + '</div>' +
+        (closed ? '' : '<div class="row small"><span>평가 <span class="num">' + (v.value !== null ? money(v.value, c) : '-') + '</span></span>' +
+          '<b class="num ' + signCls(v.pnl) + '">' + (v.pnl !== null ? signed(v.pnl, c) + ' (' + pct(v.rate) + ')' : '-') + '</b></div>') +
+        '</div>';
     }).join('') + '</div>';
     // 태블릿: 표
-    html += '<div class="hwrap"><table class="htable"><thead><tr><th>종목</th><th>수량</th><th>평단가</th><th class="x">투자금액</th>' +
-      '<th>현재가</th><th class="x">등락률</th><th>평가금액</th><th>수익률</th><th class="x">실현손익</th><th class="x">섹터</th></tr></thead><tbody>' +
-      rows.map(function (r) {
-        return '<tr class="tap" data-pos="' + esc(r.p.key) + '"><td><b>' + esc(r.s.name) + '</b><div class="muted small">' + esc(r.s.ticker) + '</div></td>' +
-          '<td class="num">' + fmtQty(r.p.qty) + '</td><td class="num">' + priceTxt(r.p.avg, cur) + '</td>' +
-          '<td class="num x">' + money(r.p.cost, cur) + '</td>' +
-          '<td class="num">' + (r.price !== null ? priceTxt(r.price, cur) : '-') + '</td>' +
-          '<td class="num x ' + signCls(r.q && r.q.changePct) + '">' + (r.q ? pct(r.q.changePct) : '-') + '</td>' +
-          '<td class="num">' + (r.value !== null ? money(r.value, cur) : '-') + '</td>' +
-          '<td class="num ' + signCls(r.rate) + '">' + (r.p.qty > 0 ? pct(r.rate) : '매도완료') + '</td>' +
-          '<td class="num x ' + signCls(r.p.realized) + '">' + (r.p.realized ? signed(r.p.realized, cur) : '-') + '</td>' +
-          '<td class="x muted small">' + esc(r.s.sector || '') + '</td></tr>';
+    html += '<div class="hwrap"><table class="htable"><thead><tr><th>종목</th><th class="c">30일</th><th>현재가</th><th>등락률</th>' +
+      '<th class="x2">수량</th><th class="x2">평단가</th><th class="x">투자금액</th><th>평가금액' + (all ? '(원)' : '') + '</th>' +
+      '<th class="x">평가손익</th><th>수익률</th><th>비중</th><th class="x c">52주 위치</th></tr></thead><tbody>' +
+      rows.map(function (v) {
+        var c = v.cur, closed = v.p.qty <= 0;
+        return '<tr class="tap' + (closed ? ' closed' : '') + '" data-pos="' + esc(v.p.key) + '"><td><b>' + esc(v.s.name) + '</b>' +
+          '<div class="muted small">' + (all ? esc(v.a.name) + ' · ' : '') + esc(v.s.ticker) + '</div></td>' +
+          '<td class="c sparkcell">' + (closed ? '' : sparkSvg(seriesOf(v.s, 30), 90, 28)) + '</td>' +
+          '<td class="num">' + (v.price !== null ? priceTxt(v.price, c) : '-') + '</td>' +
+          '<td class="num ' + signCls(v.q && v.q.changePct) + '">' + (v.q ? pct(v.q.changePct) : '-') + '</td>' +
+          '<td class="num x2">' + fmtQty(v.p.qty) + '</td><td class="num x2">' + priceTxt(v.p.avg, c) + '</td>' +
+          '<td class="num x">' + money(v.p.cost, c) + '</td>' +
+          '<td class="num">' + (closed ? '-' : (all ? (v.krw !== null ? money(v.krw, 'KRW') : '-') : (v.value !== null ? money(v.value, c) : '-'))) + '</td>' +
+          '<td class="num x ' + signCls(closed ? v.p.realized : v.pnl) + '">' + (closed ? '실현 ' + signed(v.p.realized, c) : (v.pnl !== null ? signed(v.pnl, c) : '-')) + '</td>' +
+          '<td class="num ' + signCls(v.rate) + '">' + (closed ? '매도완료' : pct(v.rate)) + '</td>' +
+          '<td class="num">' + (v.weight !== null ? fmt(v.weight, 1) + '%' : '-') + '</td>' +
+          '<td class="x c">' + (closed ? '' : w52Bar(v.s, c, true)) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
   html += '<label class="check"><input type="checkbox" id="chkClosed"' + (S.showClosed ? ' checked' : '') + '> 매도 완료 종목도 보기</label>';
+  html += sectorDonut(H.held, all);
   el.innerHTML = html;
   Array.prototype.forEach.call(el.querySelectorAll('[data-acc]'), function (b) {
     b.onclick = function () { S.holdAcc = b.dataset.acc; render(); };
@@ -568,35 +802,50 @@ function viewHold(el) {
     n.onclick = function () { var p = S.calc.positions[n.dataset.pos]; openDetail(stockDetail(p.accountId, p.stockId)); };
   });
   $('chkClosed').onchange = function () { S.showClosed = this.checked; render(); };
+  $('hSort').onchange = function () { S.holdSort = this.value; S.settings.holdSort = this.value; DB.setKV('settings', S.settings); render(); };
 }
 
 /* ----- 종목 상세 (보유 탭에서 누를 때) ----- */
 function stockDetail(accountId, stockId) {
-  var s = stk(stockId);
-  return { title: s ? s.name : '종목', render: function (el) {
+  var s0 = stk(stockId);
+  var view = { title: s0 ? s0.name : '종목', range: 30, render: function (el) {
     var a = acc(accountId), p = position(accountId, stockId), s = stk(stockId);
     if (!a || !s) { el.innerHTML = '<div class="card muted">삭제된 항목입니다.</div>'; return; }
     var cur = a.currency, q = quoteOf(s);
+    var v = p ? holdingsOf(accountId, true).rows.filter(function (x) { return x.p.key === p.key; })[0] : null;
     var trades = StockCalc.sortTrades(S.trades.filter(function (t) { return t.accountId === accountId && t.stockId === stockId; })).reverse();
     var html = '<div class="card"><div class="row"><div><b style="font-size:17px">' + esc(s.name) + '</b>' +
-      '<div class="muted small">' + esc(TYPES[s.type]) + ' · ' + esc(s.ticker) + (s.sector ? ' · ' + esc(s.sector) : '') + '</div></div>' +
-      '<div class="right"><div class="num" style="font-size:18px;font-weight:800">' + (q ? priceTxt(q.price, cur) : '-') + '</div>' +
-      '<div class="num small ' + signCls(q && q.changePct) + '">' + (q ? pct(q.changePct) : '시세 없음') + '</div></div></div></div>';
-    if (p) {
-      var value = q && p.qty > 0 ? q.price * p.qty : null;
+      '<div class="muted small">' + esc(a.name) + ' · ' + esc(TYPES[s.type]) + ' · ' + esc(s.ticker) + (s.sector ? ' · ' + esc(s.sector) : '') + '</div></div>' +
+      '<div class="right"><div class="num" style="font-size:20px;font-weight:800">' + (q ? priceTxt(q.price, cur) : '-') + '</div>' +
+      '<div class="num small ' + signCls(q && q.change) + '">' + (q ? (q.change > 0 ? '▲ ' : q.change < 0 ? '▼ ' : '') +
+        priceTxt(Math.abs(q.change || 0), cur) + ' (' + pct(q.changePct) + ')' : '시세 없음') + '</div></div></div>' +
+      '<div class="tabs" style="margin:10px 0 4px">' + [[30, '30일'], [182, '6개월'], [366, '1년']].map(function (r) {
+        return '<button data-range="' + r[0] + '" class="' + (view.range === r[0] ? 'on' : '') + '">' + r[1] + '</button>';
+      }).join('') + '</div>' + bigChart(seriesOf(s, view.range), p && p.qty > 0 ? p.avg : 0, cur) + w52Bar(s, cur, false) + '</div>';
+    if (p && p.qty > 0 && v) {
       html += '<div class="card"><dl class="kv">' +
         '<dt>보유수량</dt><dd class="num">' + fmtQty(p.qty) + unitOf(s) + '</dd>' +
         '<dt>평단가</dt><dd class="num">' + priceTxt(p.avg, cur) + '</dd>' +
         '<dt>투자금액</dt><dd class="num">' + money(p.cost, cur) + '</dd>' +
-        '<dt>평가금액</dt><dd class="num">' + (value !== null ? money(value, cur) : '-') + '</dd>' +
-        '<dt>평가손익</dt><dd class="num ' + signCls(value - p.cost) + '">' + (value !== null ? signed(value - p.cost, cur) : '-') + '</dd>' +
+        '<dt>평가금액 (차감 전)</dt><dd class="num">' + (v.gross !== null ? money(v.gross, cur) : '-') + '</dd>' +
+        '<dt>예상 매도비용 (' + rates(a, s).sell + '%)</dt><dd class="num">' + (v.sellCost !== null ? '−' + money(v.sellCost, cur) : '-') + '</dd>' +
+        '<dt><b>평가금액</b></dt><dd class="num"><b>' + (v.value !== null ? money(v.value, cur) : '-') + '</b></dd>' +
+        '<dt>평가손익</dt><dd class="num ' + signCls(v.pnl) + '"><b>' + (v.pnl !== null ? signed(v.pnl, cur) + ' (' + pct(v.rate) + ')' : '-') + '</b></dd>' +
+        '<dt>계좌 내 비중</dt><dd class="num">' + (v.weight !== null ? fmt(v.weight, 1) + '%' : '-') + '</dd>' +
+        '<dt>오늘 등락</dt><dd class="num ' + signCls(v.dayChange) + '">' + (v.dayChange !== null ? signed(v.dayChange, cur) : '-') + '</dd>' +
         '<dt>누적 실현손익</dt><dd class="num ' + signCls(p.realized) + '">' + signed(p.realized, cur) + '</dd></dl></div>';
+    } else if (p) {
+      html += '<div class="card"><dl class="kv"><dt>상태</dt><dd>매도 완료</dd><dt>누적 실현손익</dt><dd class="num ' + signCls(p.realized) + '">' +
+        signed(p.realized, cur) + '</dd></dl></div>';
     }
     html += '<div class="btn-row"><button class="btn" style="background:var(--up)" data-side="BUY">매수</button>' +
       '<button class="btn" style="background:var(--down)" data-side="SELL"' + (p && p.qty > 0 ? '' : ' disabled') + '>매도</button></div>';
     html += '<div class="sec-title">거래 내역 (' + trades.length + '건)</div>' + trades.map(tradeRow).join('');
     html += '<button class="btn ghost" data-act="edit">종목 정보 수정</button>';
     el.innerHTML = html;
+    Array.prototype.forEach.call(el.querySelectorAll('[data-range]'), function (b) {
+      b.onclick = function () { view.range = Number(b.dataset.range); view.render(el); };
+    });
     Array.prototype.forEach.call(el.querySelectorAll('[data-side]'), function (b) {
       b.onclick = function () { pushDetail(tradeForm({ side: b.dataset.side, accountId: accountId, stockId: stockId })); };
     });
@@ -608,6 +857,7 @@ function stockDetail(accountId, stockId) {
     });
     el.querySelector('[data-act=edit]').onclick = function () { pushDetail(stockForm({ stock: s })); };
   } };
+  return view;
 }
 
 /* ----- 분석 ----- */
@@ -1161,11 +1411,13 @@ function wipeAll() {
 
 /* =========================== 시작 =========================== */
 function loadAll() {
-  return Promise.all([DB.all('accounts'), DB.all('stocks'), DB.all('trades'), DB.getKV('settings'), DB.getKV('prices')])
+  return Promise.all([DB.all('accounts'), DB.all('stocks'), DB.all('trades'), DB.getKV('settings'), DB.getKV('prices'), DB.getKV('hist')])
     .then(function (r) {
       S.accounts = r[0] || []; S.stocks = r[1] || []; S.trades = r[2] || [];
       S.settings = Object.assign({}, DEFAULT_SETTINGS, r[3] || {});
       S.prices = r[4] || { time: '', quotes: {} };
+      S.hist = r[5] || {};
+      S.holdSort = S.settings.holdSort || 'value';
       if (!S.accounts.length) {
         S.accounts = [
           { id: uid(), name: '국내', currency: 'KRW', buyRate: 0, sellRate: 0.2, order: 1 },
@@ -1193,6 +1445,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(function () {});
 }
 window.__app = { S: S, DB: DB };   // 시험용
+window.__test = { holdingsOf: holdingsOf, backupData: backupData };
 })();
 </script>
 </body>
