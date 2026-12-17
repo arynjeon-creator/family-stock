@@ -398,7 +398,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '5단계 v5.0 (2026-12-17)';
+var APP_VERSION = '6단계 v6.0 (2026-12-17)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -2457,9 +2457,10 @@ function importBackup(file) {
     var fxBad = d.accounts.some(function (a) { return StockCalc.fxPool(d.fx, a.id).errors.length; });
     if (res.errors.length || fxBad) { alert('백업 파일의 거래 내용에 문제가 있어 불러올 수 없어요.'); return; }
     var msg = '백업 파일 (' + (d.exportedAt || '').slice(0, 16).replace('T', ' ') + ')\n계좌 ' + d.accounts.length + ' · 종목 ' + d.stocks.length +
-      ' · 거래 ' + d.trades.length + '건 · 환전 ' + d.fx.length + '건 · 배당 ' + d.div.length + '건\n\n이 기기의 현재 데이터(거래 ' + S.trades.length + '건)를 지우고 백업 내용으로 바꿉니다. 계속할까요?';
+      ' · 거래 ' + d.trades.length + '건 (분할 ' + d.trades.filter(function (t) { return t.side === 'SPLIT'; }).length + ')\n환전 ' + d.fx.length + '건 · 배당 ' + d.div.length + '건 · 달러 입출금 ' + d.cash.length + '건\n\n이 기기의 현재 데이터(거래 ' + S.trades.length + '건)를 지우고 백업 내용으로 바꿉니다. 계속할까요?';
     if (!confirm(msg)) return;
     var settings = Object.assign({}, DEFAULT_SETTINGS, d.settings || {});
+    if (!settings.relayUrl && S.settings.relayUrl) settings.relayUrl = S.settings.relayUrl;   // 이관 파일엔 주소가 없음 → 지금 주소 유지
     DB.replaceAll({ accounts: d.accounts, stocks: d.stocks, trades: d.trades, fx: d.fx, cash: d.cash, div: d.div, settings: settings, prices: d.prices })
       .then(function () { return loadAll(); })
       .then(function () { closeDetail(); S.route = 'hold'; render(); toast('백업을 불러왔어요'); })
