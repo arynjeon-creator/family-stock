@@ -142,6 +142,14 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
 .hc-top .hc-n .nm { display:block; font-size:16px; }
 .hc-top .right { text-align:right; flex-shrink:0; }
 .hc-top .hv { font-size:19px; font-weight:800; line-height:1.25; }
+.hc-chart { margin:8px -4px 0; padding-top:6px; border-top:1px solid var(--line); }
+.hc-chart .bigchart { margin:0; }
+.hc-info { display:grid; grid-template-columns:1fr 1fr; gap:4px 14px; font-size:13px; margin-top:6px; }
+.hc-info .ci { display:flex; justify-content:space-between; gap:6px; align-items:baseline; min-width:0; }
+.hc-info .ci.full { grid-column:1 / -1; }
+.hc-info .ci > span { color:var(--sub); white-space:nowrap; }
+.hc-info .ci b { font-weight:600; text-align:right; }
+.hc-foot { font-size:12px; color:var(--sub); margin-top:6px; padding-top:6px; border-top:1px dashed var(--line); }
 .hc-mid { display:grid; grid-template-columns:minmax(0,1fr) 112px; gap:10px; align-items:center; margin-top:8px;
           padding-top:8px; border-top:1px solid var(--line); }
 .hc-kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12.5px; }
@@ -481,7 +489,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '7단계 v7.3 (2026-12-17)';
+var APP_VERSION = '7단계 v7.4 (2026-12-17)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -963,6 +971,30 @@ function sparkSvg(data, w, h) {
     '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>';
 }
 
+/* 휴대폰 종목 카드: 1년 그래프(카드 폭 끝까지) + 아래 정보 2칸 */
+function cardChart(v, hl, c, chg) {
+  var data = seriesOf(v.s, 366), price = v.price, avg = v.p.avg;
+  var hi = hl.hi, lo = hl.lo, hiD = '', loD = '';
+  if (data.length > 1) {
+    var iMax = 0, iMin = 0;
+    data.forEach(function (x, i) { if (x[1] > data[iMax][1]) iMax = i; if (x[1] < data[iMin][1]) iMin = i; });
+    if (hi === null || Math.abs(data[iMax][1] - hi) < 1e-9) { hi = data[iMax][1]; hiD = data[iMax][0].slice(2).replace(/-/g, '.'); }
+    if (lo === null || Math.abs(data[iMin][1] - lo) < 1e-9) { lo = data[iMin][1]; loD = data[iMin][0].slice(2).replace(/-/g, '.'); }
+  }
+  var posTxt = price !== null && hi !== null && hi > lo ? Math.round((price - lo) / (hi - lo) * 100) + '%' : '-';
+  var avgTxt = price && avg > 0 ? (price < avg ? '평단까지 <b class="num up">' + pct((avg / price - 1) * 100) + '</b>' : '평단보다 <b class="num up">' + pct((price / avg - 1) * 100) + '</b> 위') : '';
+  var cell = function (k, val, full) { return '<div class="ci' + (full ? ' full' : '') + '"><span>' + k + '</span><b class="num">' + val + '</b></div>'; };
+  var ch = bigChart(data, avg, c), cut = ch.indexOf('</svg>');
+  if (cut > 0) ch = ch.slice(0, cut + 6);   // "평단은 그래프 범위 밖" 문장은 맨 아래 줄과 겹쳐서 뺌
+  return '<div class="hc-chart">' + ch + '</div><div class="hc-info">' +
+    cell('현재가', (price !== null ? priceTxt(price, c) : '-') + chg, true) +
+    cell('보유', fmtQty(v.p.qty) + unitOf(v.s)) + cell('평단가', priceTxt(avg, c)) +
+    cell('투자금액', money(v.p.cost, c)) + cell('평가금액', v.value !== null ? money(v.value, c) : '-') +
+    cell('52주 최고', hi !== null ? '<span class="up">' + priceTxt(hi, c) + '</span>' + (hiD ? ' <span class="muted tiny">' + hiD + '</span>' : '') : '-') +
+    cell('52주 최저', lo !== null ? '<span class="down">' + priceTxt(lo, c) + '</span>' + (loD ? ' <span class="muted tiny">' + loD + '</span>' : '') : '-') +
+    '</div><div class="hc-foot">1년 중 위치 <b class="num">' + posTxt + '</b>' + (avgTxt ? ' · ' + avgTxt : '') + '</div>';
+}
+
 /* 종목 카드·표의 작은 1년 그래프 (평단 점선 · 범위 밖이면 가장자리에 표시) */
 function miniChart(data, avg) {
   if (data.length < 2) return '<div class="muted tiny" style="text-align:center">1년 그래프 없음</div>';
@@ -1144,13 +1176,7 @@ function viewHold(el) {
         '<div class="right"><div class="hv num">' + (val !== null ? money(val, vc) : '시세 없음') + '</div>' +
         '<div class="num small ' + signCls(v.pnl) + '"><b>' + (v.pnl !== null ? signed(v.pnl, c) : '-') + '</b> (' + pct(v.rate) + ')</div>' +
         (all && c === 'USD' && v.value !== null ? '<div class="muted tiny num">' + money(v.value, c) + '</div>' : '') + '</div></div>' +
-        '<div class="hc-mid"><dl class="hc-kv">' +
-        '<dt>현재가</dt><dd class="num">' + (v.price !== null ? priceTxt(v.price, c) : '-') + chg + '</dd>' +
-        '<dt>보유</dt><dd class="num">' + fmtQty(v.p.qty) + unitOf(v.s) + '</dd>' +
-        '<dt>평단가</dt><dd class="num">' + priceTxt(v.p.avg, c) + '</dd>' +
-        '<dt>52주</dt><dd class="num">' + (hl.hi !== null ? '<span class="up">' + priceTxt(hl.hi, c) + '</span> / <span class="down">' + priceTxt(hl.lo, c) + '</span>' : '-') + '</dd>' +
-        '<dt>투자금액</dt><dd class="num">' + money(v.p.cost, c) + '</dd></dl>' +
-        '<div>' + miniChart(seriesOf(v.s, 366), v.p.avg) + '</div></div>' +
+        cardChart(v, hl, c, chg) +
         (v.krwRate !== null ? '<div class="row tiny" style="margin-top:6px"><span class="muted">원화 기준 (달러 평단 ' + fmt(v.fxAvg, 0) + '원 적용)</span><span class="num ' + signCls(v.krwRate) + '">' +
           signed(v.krwPnl, 'KRW') + ' (' + pct(v.krwRate) + ')</span></div>' : '') +
         '</div>';
@@ -2252,10 +2278,10 @@ function divBars(year, cur) {
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="bigchart bars">';
   for (var i = 0; i < 12; i++) {
     var x = 10 + i * gw, hb = (H - T - B) * b[i] / mx, ha = (H - T - B) * a[i] / mx;
-    svg += '<rect x="' + (x + gw * 0.14).toFixed(1) + '" y="' + (H - B - hb).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hb.toFixed(1) + '" fill="#c9d1d9" rx="2"><title>' + (year - 1) + '년 ' + (i + 1) + '월 ' + money(b[i], mc) + '</title></rect>' +
-      '<rect x="' + (x + gw * 0.5).toFixed(1) + '" y="' + (H - B - ha).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + ha.toFixed(1) + '" fill="#2f6f5e" rx="2"><title>' + year + '년 ' + (i + 1) + '월 ' + money(a[i], mc) + '</title></rect>' +
+    svg += '<rect x="' + (x + gw * 0.5).toFixed(1) + '" y="' + (H - B - hb).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hb.toFixed(1) + '" fill="#c9d1d9" rx="2"><title>' + (year - 1) + '년 ' + (i + 1) + '월 ' + money(b[i], mc) + '</title></rect>' +
+      '<rect x="' + (x + gw * 0.14).toFixed(1) + '" y="' + (H - B - ha).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + ha.toFixed(1) + '" fill="#2f6f5e" rx="2"><title>' + year + '년 ' + (i + 1) + '월 ' + money(a[i], mc) + '</title></rect>' +
       '<text x="' + (x + gw / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" class="cl">' + (i + 1) + '</text>';
-    if (a[i] > 0) svg += '<text x="' + (x + gw * 0.5 + bw / 2).toFixed(1) + '" y="' + (H - B - ha - 5).toFixed(1) + '" text-anchor="middle" class="cl vl">' +
+    if (a[i] > 0) svg += '<text x="' + (x + gw * 0.14 + bw / 2).toFixed(1) + '" y="' + (H - B - ha - 5).toFixed(1) + '" text-anchor="middle" class="cl vl">' +
       (S.meta.hide ? '' : cur === 'USD' ? fmt(a[i], 0) : (a[i] >= 10000 ? fmt(a[i] / 10000, 0) + '만' : fmt(a[i], 0))) + '</text>';
   }
   return svg + '</svg><div class="muted tiny"><span class="lgdot" style="background:#2f6f5e"></span>' + year + '년 <span class="lgdot" style="background:#c9d1d9"></span>' + (year - 1) + '년 · 단위 ' +
@@ -2327,7 +2353,7 @@ function divStockView(accountId, stockId, year) {
     all.forEach(function (d) { var y = d.date.slice(0, 4); ys[y] = (ys[y] || 0) + (Number(d.amount) || 0); });
     var list = view.year ? all.filter(function (d) { return d.date.slice(0, 4) === view.year; }) : all;
     var tot = 0, krw = 0; list.forEach(function (d) { tot += Number(d.amount) || 0; krw += divKrwOf(d); });
-    var html = view.year ? '<div class="tabs">' + Object.keys(ys).sort().map(function (y) {
+    var html = view.year ? '<div class="tabs">' + Object.keys(ys).sort().reverse().map(function (y) {
       return '<button data-svy="' + y + '" class="' + (y === view.year ? 'on' : '') + '">' + y + '</button>'; }).join('') + '</div>' : '';
     html += '<div class="card sum"><div class="muted">' + esc((acc(accountId) || {}).name || '') + ' · ' + (view.year ? view.year + '년' : '전체 기간') + ' 배당 (세후)</div>' +
       '<div class="big num">' + money(tot, c) + '</div>' + (c === 'USD' ? '<div class="muted small">≈ ' + money(krw, 'KRW') + ' (받은 달 월말 환율)</div>' : '') +
