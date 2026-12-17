@@ -136,6 +136,24 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
 .hcard .spark { display:block; margin:6px 0 4px; }
 .htable td.c, .htable th.c { text-align:center; }
 .sparkcell { width:100px; } .sparkcell svg { display:block; }
+/* 7.1: 종목 카드 — 평가금액이 주인공 */
+.hc-top { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+.hc-top .hc-n { min-width:0; flex:1; }
+.hc-top .hc-n .nm { display:block; font-size:16px; }
+.hc-top .right { text-align:right; flex-shrink:0; }
+.hc-top .hv { font-size:19px; font-weight:800; line-height:1.25; }
+.hc-mid { display:grid; grid-template-columns:minmax(0,1fr) 112px; gap:10px; align-items:center; margin-top:8px;
+          padding-top:8px; border-top:1px solid var(--line); }
+.hc-kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12.5px; }
+.hc-kv dt { color:var(--sub); } .hc-kv dd { margin:0; text-align:right; }
+.minich { display:block; width:100%; height:66px; }
+.minich-l { font-size:10.5px; color:var(--sub); text-align:center; margin-top:2px; }
+.htable td .sub { font-size:11.5px; display:block; font-weight:400; }
+.htable td.big { font-weight:800; }
+.yrcell { width:110px; } .yrcell svg { display:block; }
+.htable .x3, .htable .x4 { display:none; }
+.fxst { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; font-size:13px; margin-top:6px; }
+.fxst div span { color:var(--sub); }
 .htable tr.closed td { color:var(--sub); }
 .htable .x2 { display:none; }
 .w52bar { position:relative; height:6px; background:linear-gradient(90deg,#cfe0f6,#f6d0cd); border-radius:3px; margin:6px 0 4px; }
@@ -199,6 +217,8 @@ details.card[open] > summary { margin-bottom:8px; }
 .hwrap { overflow-x:auto; border-radius:var(--r); }
 @container (min-width:700px) { .htable .x2 { display:table-cell; } }
 @container (min-width:980px) { .htable .x { display:table-cell; } }
+@container (min-width:1040px) { .htable .x4 { display:table-cell; } }
+@container (min-width:1100px) { .htable .x3 { display:table-cell; } }
 
 /* ---------- 태블릿 가로 (1024px~): 왼쪽 메뉴 + 목록 + 상세 ---------- */
 @media (min-width:1024px) {
@@ -445,7 +465,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '7단계 v7.0 (2026-12-17)';
+var APP_VERSION = '7단계 v7.1 (2026-12-17)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -546,7 +566,7 @@ function fmtQty(v) { return isNaN(v) ? '-' : Number(v).toLocaleString('ko-KR', {
 var HID = '•••••';
 function money(v, cur) { if (S.meta.hide) return HID; return cur === 'USD' ? '$' + fmt(v, 2) : fmt(v, 0) + '원'; }
 function usd(v) { return S.meta.hide ? HID : '$' + fmt(v, 2); }
-function priceTxt(v, cur) { return cur === 'USD' ? '$' + fmt(v, 2) : fmt(v, 0); }
+function priceTxt(v, cur) { return cur === 'USD' ? '$' + fmt(v, 2) : cur === 'FX' ? fmt(v, 2) : fmt(v, 0); }
 function signCls(v) { return v > 0 ? 'up' : (v < 0 ? 'down' : ''); }
 function pct(v) { return (v === null || v === undefined || isNaN(v)) ? '-' : (v > 0 ? '+' : '') + fmt(v, 2) + '%'; }
 function signed(v, cur) { return S.meta.hide ? HID : (v > 0 ? '+' : '') + money(v, cur); }
@@ -927,6 +947,24 @@ function sparkSvg(data, w, h) {
     '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>';
 }
 
+/* 종목 카드·표의 작은 1년 그래프 (평단 점선 · 범위 밖이면 가장자리에 표시) */
+function miniChart(data, avg) {
+  if (data.length < 2) return '<div class="muted tiny" style="text-align:center">1년 그래프 없음</div>';
+  var W = 120, H = 66, v = data.map(function (x) { return x[1]; });
+  var mn = Math.min.apply(null, v), mx = Math.max.apply(null, v), span = (mx - mn) || mx * 0.05 || 1;
+  var lo = mn - span * 0.08, hi = mx + span * 0.08, edge = '';
+  if (avg > 0 && avg <= mx + span && avg >= mn - span) { lo = Math.min(lo, avg); hi = Math.max(hi, avg); }
+  else if (avg > 0) edge = avg > mx ? 'top' : 'bottom';
+  var Y = function (y) { return 2 + (1 - (y - lo) / (hi - lo)) * (H - 4); };
+  var d = v.map(function (y, i) { return (i ? 'L' : 'M') + (i * W / (v.length - 1)).toFixed(1) + ' ' + Y(y).toFixed(1); }).join(' ');
+  var col = v[v.length - 1] >= v[0] ? '#d93025' : '#1a63d6';
+  var ay = edge === 'top' ? 1 : edge === 'bottom' ? H - 1 : (avg > 0 ? Y(avg) : null);
+  return '<svg class="minich" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+    (ay !== null ? '<line x1="0" x2="' + W + '" y1="' + ay.toFixed(1) + '" y2="' + ay.toFixed(1) + '" stroke="#6b7280" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>' : '') +
+    '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>' +
+    '<div class="minich-l">1년' + (avg > 0 ? ' · 평단 ' + (edge === 'top' ? '↑ 위' : edge === 'bottom' ? '↓ 아래' : '- - -') : '') + '</div>';
+}
+
 /* 상세 그래프: 종가 선 + 평단가 점선 */
 function bigChart(data, avg, cur) {
   if (data.length < 2) return '<div class="card muted">과거 가격이 아직 없어요. 상단 ⟳ 를 눌러 주세요.</div>';
@@ -1073,44 +1111,55 @@ function viewHold(el) {
   if (!rows.length) {
     html += '<div class="card muted">보유 종목이 없어요.</div>';
   } else {
-    // 휴대폰: 카드
+    // 휴대폰: 카드 (평가금액이 오른쪽 위에 가장 크게)
     html += '<div class="hcards">' + rows.map(function (v) {
-      var c = v.cur, closed = v.p.qty <= 0;
+      var c = v.cur, closed = v.p.qty <= 0, sub = (all ? esc(v.a.name) + ' · ' : '');
+      if (closed) {
+        return '<div class="card tap hcard" data-pos="' + esc(v.p.key) + '"><div class="hc-top"><div class="hc-n"><b class="nm">' + esc(v.s.name) + '</b>' +
+          '<div class="muted tiny">' + sub + '매도 완료</div></div><div class="right"><div class="muted tiny">누적 실현손익</div>' +
+          '<b class="num ' + signCls(v.p.realized) + '">' + signed(v.p.realized, c) + '</b></div></div></div>';
+      }
+      var hl = hiLo(v.s), q = v.q, val = all ? v.krw : v.value, vc = all ? 'KRW' : c;
+      var chg = q && q.change !== null && q.change !== undefined
+        ? ' <span class="' + signCls(q.change) + '">' + (q.change > 0 ? '▲' : q.change < 0 ? '▼' : '') + priceTxt(Math.abs(q.change), c) + ' (' + pct(q.changePct) + ')</span>' : '';
       return '<div class="card tap hcard" data-pos="' + esc(v.p.key) + '">' +
-        '<div class="row"><b class="nm">' + esc(v.s.name) + (all ? ' <span class="muted tiny">' + esc(v.a.name) + '</span>' : '') +
-        (closed ? ' <span class="muted small">(매도완료)</span>' : '') + '</b>' +
-        '<span class="num"><b>' + (v.price !== null ? priceTxt(v.price, c) : '-') + '</b> <span class="small ' + signCls(v.q && v.q.changePct) + '">' +
-        (v.q ? pct(v.q.changePct) : '') + '</span></span></div>' +
-        (closed ? '' : sparkSvg(seriesOf(v.s, 30), 300, 34)) +
-        '<div class="row muted small"><span>' + fmtQty(v.p.qty) + unitOf(v.s) + ' · 평단 ' + priceTxt(v.p.avg, c) + '</span>' +
-        (closed ? '<span class="num ' + signCls(v.p.realized) + '">실현 ' + signed(v.p.realized, c) + '</span>' :
-          '<span>비중 <b class="num">' + (v.weight !== null ? fmt(v.weight, 1) + '%' : '-') + '</b></span>') + '</div>' +
-        (closed ? '' : '<div class="row small"><span>평가 <span class="num">' + (v.value !== null ? money(v.value, c) : '-') + '</span></span>' +
-          '<b class="num ' + signCls(v.pnl) + '">' + (v.pnl !== null ? signed(v.pnl, c) + ' (' + pct(v.rate) + ')' : '-') + '</b></div>') +
-        (!closed && v.krwRate !== null ? '<div class="row tiny"><span class="muted">원화 기준 (달러 평단 ' + fmt(v.fxAvg, 0) + '원 적용)</span><span class="num ' + signCls(v.krwRate) + '">' +
+        '<div class="hc-top"><div class="hc-n"><b class="nm">' + esc(v.s.name) + '</b>' +
+        '<div class="muted tiny">' + sub + '비중 ' + (v.weight !== null ? fmt(v.weight, 1) + '%' : '-') + '</div></div>' +
+        '<div class="right"><div class="hv num">' + (val !== null ? money(val, vc) : '시세 없음') + '</div>' +
+        '<div class="num small ' + signCls(v.pnl) + '"><b>' + (v.pnl !== null ? signed(v.pnl, c) : '-') + '</b> (' + pct(v.rate) + ')</div>' +
+        (all && c === 'USD' && v.value !== null ? '<div class="muted tiny num">' + money(v.value, c) + '</div>' : '') + '</div></div>' +
+        '<div class="hc-mid"><dl class="hc-kv">' +
+        '<dt>현재가</dt><dd class="num">' + (v.price !== null ? priceTxt(v.price, c) : '-') + chg + '</dd>' +
+        '<dt>보유</dt><dd class="num">' + fmtQty(v.p.qty) + unitOf(v.s) + '</dd>' +
+        '<dt>평단가</dt><dd class="num">' + priceTxt(v.p.avg, c) + '</dd>' +
+        '<dt>52주</dt><dd class="num">' + (hl.hi !== null ? '<span class="up">' + priceTxt(hl.hi, c) + '</span> / <span class="down">' + priceTxt(hl.lo, c) + '</span>' : '-') + '</dd>' +
+        '<dt>투자금액</dt><dd class="num">' + money(v.p.cost, c) + '</dd></dl>' +
+        '<div>' + miniChart(seriesOf(v.s, 366), v.p.avg) + '</div></div>' +
+        (v.krwRate !== null ? '<div class="row tiny" style="margin-top:6px"><span class="muted">원화 기준 (달러 평단 ' + fmt(v.fxAvg, 0) + '원 적용)</span><span class="num ' + signCls(v.krwRate) + '">' +
           signed(v.krwPnl, 'KRW') + ' (' + pct(v.krwRate) + ')</span></div>' : '') +
         '</div>';
     }).join('') + '</div>';
-    // 태블릿: 표
-    html += '<div class="hwrap"><table class="htable"><thead><tr><th>종목</th><th class="c">30일</th><th>현재가</th><th>등락률</th>' +
-      '<th class="x2">수량</th><th class="x2">평단가</th><th class="x">투자금액</th><th>평가금액' + (all ? '(원)' : '') + '</th>' +
-      '<th class="x">평가손익</th><th>수익률</th>' + (cur === 'USD' && !all ? '<th class="x2">원화수익률</th>' : '') + '<th>비중</th><th class="x">배당률</th><th class="x c">52주 위치</th></tr></thead><tbody>' +
+    // 태블릿: 표 (평가금액 → 손익 순, 1년 그래프는 맨 오른쪽)
+    html += '<div class="hwrap"><table class="htable"><thead><tr><th>종목</th><th>평가금액' + (all ? '(원)' : '') + '</th><th>평가손익 / 수익률</th>' +
+      '<th>현재가 / 등락</th><th class="x2">보유</th><th class="x2">평단가</th><th class="x3">52주 최고 / 최저</th><th class="x4">투자금액</th>' +
+      '<th>비중</th><th class="x">배당률</th><th class="c">1년</th></tr></thead><tbody>' +
       rows.map(function (v) {
-        var c = v.cur, closed = v.p.qty <= 0;
+        var c = v.cur, closed = v.p.qty <= 0, q = v.q, hl = closed ? null : hiLo(v.s);
+        var val = all ? v.krw : v.value, vc = all ? 'KRW' : c;
         return '<tr class="tap' + (closed ? ' closed' : '') + '" data-pos="' + esc(v.p.key) + '"><td><b>' + esc(v.s.name) + '</b>' +
           '<div class="muted small">' + (all ? esc(v.a.name) + ' · ' : '') + esc(v.s.ticker) + '</div></td>' +
-          '<td class="c sparkcell">' + (closed ? '' : sparkSvg(seriesOf(v.s, 30), 90, 28)) + '</td>' +
-          '<td class="num">' + (v.price !== null ? priceTxt(v.price, c) : '-') + '</td>' +
-          '<td class="num ' + signCls(v.q && v.q.changePct) + '">' + (v.q ? pct(v.q.changePct) : '-') + '</td>' +
+          '<td class="num big">' + (closed ? '-' : (val !== null ? money(val, vc) : '-')) + '</td>' +
+          '<td class="num ' + signCls(closed ? v.p.realized : v.pnl) + '">' + (closed ? '실현 ' + signed(v.p.realized, c) + '<span class="sub muted">매도완료</span>' :
+            (v.pnl !== null ? '<b>' + signed(v.pnl, c) + '</b><span class="sub">' + pct(v.rate) + '</span>' : '-') +
+            (v.krwRate !== null ? '<span class="sub ' + signCls(v.krwRate) + '">원화 ' + pct(v.krwRate) + '</span>' : '')) + '</td>' +
+          '<td class="num">' + (v.price !== null ? priceTxt(v.price, c) : '-') +
+            (q ? '<span class="sub ' + signCls(q.change) + '">' + (q.change > 0 ? '▲' : q.change < 0 ? '▼' : '') + priceTxt(Math.abs(q.change || 0), c) + ' (' + pct(q.changePct) + ')</span>' : '') + '</td>' +
           '<td class="num x2">' + fmtQty(v.p.qty) + '</td><td class="num x2">' + priceTxt(v.p.avg, c) + '</td>' +
-          '<td class="num x">' + money(v.p.cost, c) + '</td>' +
-          '<td class="num">' + (closed ? '-' : (all ? (v.krw !== null ? money(v.krw, 'KRW') : '-') : (v.value !== null ? money(v.value, c) : '-'))) + '</td>' +
-          '<td class="num x ' + signCls(closed ? v.p.realized : v.pnl) + '">' + (closed ? '실현 ' + signed(v.p.realized, c) : (v.pnl !== null ? signed(v.pnl, c) : '-')) + '</td>' +
-          '<td class="num ' + signCls(v.rate) + '">' + (closed ? '매도완료' : pct(v.rate)) + '</td>' +
-          (cur === 'USD' && !all ? '<td class="num x2 ' + signCls(v.krwRate) + '">' + (closed || v.krwRate === null ? '-' : pct(v.krwRate)) + '</td>' : '') +
+          '<td class="num x3">' + (hl && hl.hi !== null ? '<span class="up">' + priceTxt(hl.hi, c) + '</span><span class="sub down">' + priceTxt(hl.lo, c) + '</span>' : '-') + '</td>' +
+          '<td class="num x4">' + (closed ? '-' : money(v.p.cost, c)) + '</td>' +
           '<td class="num">' + (v.weight !== null ? fmt(v.weight, 1) + '%' : '-') + '</td>' +
           '<td class="num x">' + (closed ? '' : (yieldOf(v) !== null ? fmt(yieldOf(v), 2) + '%' : '-')) + '</td>' +
-          '<td class="x c">' + (closed ? '' : w52Bar(v.s, c, true)) + '</td></tr>';
+          '<td class="yrcell">' + (closed ? '' : miniChart(seriesOf(v.s, 366), v.p.avg)) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
   html += '<label class="check"><input type="checkbox" id="chkClosed"' + (S.showClosed ? ' checked' : '') + '> 매도 완료 종목도 보기</label>';
@@ -1944,6 +1993,7 @@ function viewFx(el) {
     (k ? '<div class="row small"><span class="muted">원화 총손익 (주가 + 환율)</span><b class="num ' + signCls(k.pnl) + '">' + signed(k.pnl, 'KRW') + ' (' + pct(k.rate) + ')</b></div>' : '') +
     (u.flow.min && u.flow.min.ev ? '<div class="notice" style="margin:8px 0 0">' + esc(u.flow.min.ev.date) + ' 에 예수금이 ' + usd(u.flow.min.bal) +
       ' 로 마이너스가 돼요. 빠진 환전·입금 기록이 있는지 확인하세요.</div>' : '') + '</div>';
+  html += fxChartCard(P);
   html += '<div class="btn-row" style="margin-bottom:6px"><button class="btn" id="addFx">＋ 환전</button><button class="btn ghost" id="addCash">＋ 달러 입출금</button></div>';
   html += '<div class="tabs" style="margin-top:12px"><button data-fxtab="flow" class="' + (S.fxTab !== 'fx' ? 'on' : '') + '">예수금 흐름</button>' +
     '<button data-fxtab="fx" class="' + (S.fxTab === 'fx' ? 'on' : '') + '">환전 내역 (' + P.count + ')</button></div>';
@@ -1985,6 +2035,22 @@ function viewFx(el) {
       else { var t = S.trades.find(function (x) { return x.id === id; }); if (t) openDetail(tradeForm({ trade: t })); }
     };
   });
+}
+
+/* 환전 탭: 원/달러 환율 1년 그래프 + 내 달러 평단 점선 */
+function fxChartCard(P) {
+  var data = seriesOf({ type: 'FX', ticker: 'USDKRW' }, 366), avg = P.qty > 0 ? P.avg : 0;
+  var h = '<div class="sec-title">원/달러 환율 1년</div><div class="card">';
+  if (data.length < 2) return h + '<div class="muted small">환율 과거 자료가 아직 없어요. 상단 ⟳ 를 눌러 주세요.</div></div>';
+  var iMax = 0, iMin = 0;
+  data.forEach(function (x, i) { if (x[1] > data[iMax][1]) iMax = i; if (x[1] < data[iMin][1]) iMin = i; });
+  var now = data[data.length - 1][1];
+  return h + bigChart(data, avg, 'FX') +
+    '<div class="fxst"><div><span>최고</span> <b class="num up">' + fmt(data[iMax][1], 2) + '</b> <span class="tiny">' + data[iMax][0] + '</span></div>' +
+    '<div><span>최저</span> <b class="num down">' + fmt(data[iMin][1], 2) + '</b> <span class="tiny">' + data[iMin][0] + '</span></div>' +
+    '<div><span>지금</span> <b class="num">' + fmt(now, 2) + '원</b></div>' +
+    '<div>' + (avg > 0 ? '<span>내 평단 ' + fmt(avg, 2) + ' 대비</span> <b class="num ' + signCls(now - avg) + '">' + pct((now / avg - 1) * 100) + '</b>' : '<span>남은 환전 달러 없음</span>') + '</div></div>' +
+    '<div class="muted tiny" style="margin-top:4px">점선 = 내 달러 평단가 · 1년 중 위치 ' + (data[iMax][1] > data[iMin][1] ? Math.round((now - data[iMin][1]) / (data[iMax][1] - data[iMin][1]) * 100) + '%' : '-') + '</div></div>';
 }
 
 /* =========================== 4단계: 배당 =========================== */
