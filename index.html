@@ -208,11 +208,10 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
 .rt-band.tap { cursor:pointer; }
 .cash-big { font-size:28px; font-weight:800; margin:2px 0 2px; }
 .canbuy { margin-top:10px; padding-top:8px; border-top:1px dashed var(--line); }
-.canbuy .cb { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:6px 0; font-size:14px; }
-.canbuy .cb .rt { display:flex; flex-direction:column; align-items:flex-end; flex-shrink:0; }
-.canbuy .cb .rt b { font-size:15px; }
-.canbuy .cb + .cb { border-top:1px solid var(--line); }
-.canbuy .cb .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.canbuy .cb { display:flex; gap:10px; align-items:baseline; padding:2px 0; font-size:14px; white-space:nowrap; }   /* 종목마다 한 줄, 구분선 없음 */
+.canbuy .cb .nm { width:64px; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; }
+.canbuy .cb b { width:40px; text-align:right; flex-shrink:0; }
+.canbuy .cb .dt { margin-left:auto; font-size:13px; overflow:hidden; text-overflow:ellipsis; }
 .flowrow .fxn { display:flex; align-items:center; gap:6px; }
 .btn.more { margin-top:0; }
 .ai-preview { height:220px; font-size:12px; line-height:1.5; background:#fafbfa; }
@@ -536,7 +535,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '7단계 v7.9 (2026-12-18)';
+var APP_VERSION = '7단계 v7.10 (2026-12-18)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -2227,12 +2226,12 @@ function viewFx(el) {
   var feeR = (Number(a.buyRate) || 0) / 100;
   var held = holdingsOf(a.id, false).held.slice().sort(function (x, y) { return (y.value || 0) - (x.value || 0); });
   var canBuy = held.map(function (v) {
-    var name = esc(v.s.name);
-    if (!(v.price > 0)) return '<div class="cb"><span class="nm">' + name + '</span><span class="muted small">시세 없음</span></div>';
+    var name = esc(v.s.type === 'US' ? v.s.ticker : v.s.name);   // 살 수 있는 주식: 미국은 티커로
+    if (!(v.price > 0)) return '<div class="cb"><span class="nm">' + name + '</span><span class="muted dt">시세 없음</span></div>';
     var unit = v.price * (1 + feeR), n = bal > 0 ? Math.floor(bal / unit + 1e-9) : 0;
-    if (n < 1) return '<div class="cb"><span class="nm">' + name + '</span><span class="rt"><b class="num">0주</b><span class="num tiny up">1주까지 ' + usd(unit - Math.max(bal, 0)) + ' 부족</span></span></div>';
+    if (n < 1) return '<div class="cb"><span class="nm">' + name + '</span><b class="num">0주</b><span class="num up dt">1주까지 ' + usd(unit - Math.max(bal, 0)) + ' 부족</span></div>';
     var fee = StockCalc.suggestFee(v.price * n, a.buyRate, 'USD'), left = bal - v.price * n - fee;
-    return '<div class="cb"><span class="nm">' + name + '</span><span class="rt"><b class="num">' + n + '주</b><span class="num tiny muted">수수료 ' + usd(fee) + ' · 남는 돈 ' + usd(left) + '</span></span></div>';
+    return '<div class="cb"><span class="nm">' + name + '</span><b class="num">' + n + '주</b><span class="num muted dt">수수료 ' + usd(fee) + ' · 남는 돈 ' + usd(left) + '</span></div>';
   }).join('');
   html += rh('💰 달러 예수금', '<span class="lk" id="flowAll">전체 내역 ›</span>') + '<div class="card sum"><div class="muted">지금 예수금</div>' +
     '<div class="cash-big num">' + usd(bal) + '</div>' +
@@ -2241,7 +2240,7 @@ function viewFx(el) {
     '<div class="row small"><span class="muted">' + cy + '년 들어온 돈</span><span class="num up">+' + usd(inn) + '</span></div>' +
     '<div class="row small"><span class="muted">' + cy + '년 나간 돈</span><span class="num down">−' + usd(-out) + '</span></div>' +
     '<div class="row small"><span class="muted">기록</span><span class="num">' + yEv.length + '건</span></div></div>' +
-    (held.length ? '<div class="canbuy"><div class="muted small">예수금으로 지금 살 수 있는 주식 (매수 수수료 ' + fmt(feeR * 100, 2) + '% 포함)</div>' + canBuy + '</div>' : '') +
+    (held.length ? '<div class="canbuy"><div class="muted small">예수금으로 살 수 있는 주식 (수수료 ' + fmt(feeR * 100, 1) + '% 포함)</div>' + canBuy + '</div>' : '') +
     (u.flow.min && u.flow.min.ev ? '<div class="notice" style="margin:8px 0 0">' + esc(u.flow.min.ev.date) + ' 에 예수금이 ' + usd(u.flow.min.bal) +
       ' 로 마이너스가 돼요. 빠진 환전·입금 기록이 있는지 확인하세요.</div>' : '') + '</div>';
   // ① 내 달러 평단가
