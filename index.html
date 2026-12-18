@@ -206,6 +206,13 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
 .btn-add.ghost { background:var(--accent-soft); color:var(--accent); }
 .hold-top .btn-add { white-space:nowrap; padding:0 16px; }
 .rt-band.tap { cursor:pointer; }
+.cash-big { font-size:28px; font-weight:800; margin:2px 0 2px; }
+.canbuy { margin-top:10px; padding-top:8px; border-top:1px dashed var(--line); }
+.canbuy .cb { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:6px 0; font-size:14px; }
+.canbuy .cb .rt { display:flex; flex-direction:column; align-items:flex-end; flex-shrink:0; }
+.canbuy .cb .rt b { font-size:15px; }
+.canbuy .cb + .cb { border-top:1px solid var(--line); }
+.canbuy .cb .nm { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .flowrow .fxn { display:flex; align-items:center; gap:6px; }
 .btn.more { margin-top:0; }
 .ai-preview { height:220px; font-size:12px; line-height:1.5; background:#fafbfa; }
@@ -529,7 +536,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '7단계 v7.8 (2026-12-18)';
+var APP_VERSION = '7단계 v7.9 (2026-12-18)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -2214,18 +2221,38 @@ function viewFx(el) {
   html += (accs.length > 1 ? '<div class="tabs">' + accs.map(function (x) {
     return '<button data-fxacc="' + esc(x.id) + '" class="' + (x.id === a.id ? 'on' : '') + '">' + esc(x.name) + '</button>';
   }).join('') + '</div>' : '');
+  // ⓪ 달러 예수금: 잔고 · 원화 환산 · 올해 들어온/나간 돈 · 살 수 있는 주식 수
+  var bal = u.flow.balance, yEv = u.flow.events.filter(function (e) { return e.date.slice(0, 4) === cy; });
+  var inn = 0, out = 0; yEv.forEach(function (e) { if (e.usd > 0) inn += e.usd; else out += e.usd; });
+  var feeR = (Number(a.buyRate) || 0) / 100;
+  var held = holdingsOf(a.id, false).held.slice().sort(function (x, y) { return (y.value || 0) - (x.value || 0); });
+  var canBuy = held.map(function (v) {
+    var name = esc(v.s.name);
+    if (!(v.price > 0)) return '<div class="cb"><span class="nm">' + name + '</span><span class="muted small">시세 없음</span></div>';
+    var unit = v.price * (1 + feeR), n = bal > 0 ? Math.floor(bal / unit + 1e-9) : 0;
+    if (n < 1) return '<div class="cb"><span class="nm">' + name + '</span><span class="rt"><b class="num">0주</b><span class="num tiny up">1주까지 ' + usd(unit - Math.max(bal, 0)) + ' 부족</span></span></div>';
+    var fee = StockCalc.suggestFee(v.price * n, a.buyRate, 'USD'), left = bal - v.price * n - fee;
+    return '<div class="cb"><span class="nm">' + name + '</span><span class="rt"><b class="num">' + n + '주</b><span class="num tiny muted">수수료 ' + usd(fee) + ' · 남는 돈 ' + usd(left) + '</span></span></div>';
+  }).join('');
+  html += rh('💰 달러 예수금', '<span class="lk" id="flowAll">전체 내역 ›</span>') + '<div class="card sum"><div class="muted">지금 예수금</div>' +
+    '<div class="cash-big num">' + usd(bal) + '</div>' +
+    '<div class="muted small num">' + (fx ? '≈ ' + money(bal * fx, 'KRW') + ' (환율 ' + fmt(fx, 2) + ' 기준)' : '환율 없음') + '</div>' +
+    '<div class="rt-band fxband tap" id="flowBand" style="border-color:#5b8def;margin:10px 0 0 2px">' +
+    '<div class="row small"><span class="muted">' + cy + '년 들어온 돈</span><span class="num up">+' + usd(inn) + '</span></div>' +
+    '<div class="row small"><span class="muted">' + cy + '년 나간 돈</span><span class="num down">−' + usd(-out) + '</span></div>' +
+    '<div class="row small"><span class="muted">기록</span><span class="num">' + yEv.length + '건</span></div></div>' +
+    (held.length ? '<div class="canbuy"><div class="muted small">예수금으로 지금 살 수 있는 주식 (매수 수수료 ' + fmt(feeR * 100, 2) + '% 포함)</div>' + canBuy + '</div>' : '') +
+    (u.flow.min && u.flow.min.ev ? '<div class="notice" style="margin:8px 0 0">' + esc(u.flow.min.ev.date) + ' 에 예수금이 ' + usd(u.flow.min.bal) +
+      ' 로 마이너스가 돼요. 빠진 환전·입금 기록이 있는지 확인하세요.</div>' : '') + '</div>';
   // ① 내 달러 평단가
   html += rh('💵 내 달러 평단가') + '<div class="card sum"><div class="muted">평단가가 매겨진 달러의 평균 원가</div>' +
     '<div class="big num">' + (P.qty > 0 ? fmt(P.avg, 2) + '원' : '-') + '</div>' +
     '<div class="row"><span class="muted">현재 환율</span><b class="num">' + (fx ? fmt(fx, 2) + '원' : '-') +
       (fx && P.qty > 0 ? ' <span class="' + signCls(fx - P.avg) + '">(평단보다 ' + pct((fx / P.avg - 1) * 100) + ')</span>' : '') + '</b></div>' +
     fxSignal(P.qty > 0 ? P.avg : 0, fx) +
-    '<div class="row small" style="margin-top:6px"><span class="muted">달러 예수금 잔고</span><span class="num">' + usd(u.flow.balance) + '</span></div>' +
-    '<div class="row small"><span class="muted">평단가가 매겨진 달러</span><span class="num">' + usd(P.qty) + '</span></div>' +
+    '<div class="row small" style="margin-top:6px"><span class="muted">평단가가 매겨진 달러</span><span class="num">' + usd(P.qty) + '</span></div>' +
     (P.qty > 0 && fx ? '<div class="row small"><span class="muted">환율 손익 (평단 → 지금)</span><span class="num ' + signCls(fx - P.avg) + '">' + signed(P.qty * (fx - P.avg), 'KRW') + '</span></div>' : '') +
-    '<div class="muted tiny" style="margin-top:4px">평단가가 매겨진 달러 = 원화로 바꿔 들여온 달러 − 다시 원화로 바꾼 달러. 지금 주식과 예수금에 들어 있는 달러예요.</div>' +
-    (u.flow.min && u.flow.min.ev ? '<div class="notice" style="margin:8px 0 0">' + esc(u.flow.min.ev.date) + ' 에 예수금이 ' + usd(u.flow.min.bal) +
-      ' 로 마이너스가 돼요. 빠진 환전·입금 기록이 있는지 확인하세요.</div>' : '') + '</div>';
+    '<div class="muted tiny" style="margin-top:4px">평단가가 매겨진 달러 = 원화로 바꿔 들여온 달러 − 다시 원화로 바꾼 달러. 지금 주식과 예수금에 들어 있는 달러예요.</div></div>';
   // ② 환율 1년
   html += rh('📈 원/달러 환율 1년') + fxChartCard(P);
   // ③ 올해 환전 내역: 요약 띠만 (목록은 전체 내역에서)
@@ -2233,16 +2260,6 @@ function viewFx(el) {
   html += rh('🔄 ' + cy + '년 환전 내역 (' + mineY.length + ')', '<span class="lk" id="fxAll">전체 내역 ›</span>') +
     (fxBand(mineY).replace('class="rt-band fxband"', 'class="rt-band fxband tap" id="fxBand"') ||
       '<div class="card muted tap" id="fxBand">올해 환전 기록이 없어요.</div>');
-  // ④ 올해 예수금 흐름: 요약 띠만
-  var allEv = u.flow.events, yEv = allEv.filter(function (e) { return e.date.slice(0, 4) === cy; });
-  var before = allEv.filter(function (e) { return e.date.slice(0, 4) < cy; }), bal0 = before.length ? before[before.length - 1].balance : 0;
-  var inn = 0, out = 0; yEv.forEach(function (e) { if (e.usd > 0) inn += e.usd; else out += e.usd; });
-  html += rh('💸 ' + cy + '년 예수금 흐름', '<span class="lk" id="flowAll">전체 내역 ›</span>') +
-    '<div class="rt-band fxband tap" id="flowBand" style="border-color:#5b8def">' +
-    '<div class="row small"><span class="muted">연초 잔고 → 지금 잔고</span><span class="num">' + usd(bal0) + ' → <b>' + usd(u.flow.balance) + '</b></span></div>' +
-    '<div class="row small"><span class="muted">들어온 돈</span><span class="num up">+' + usd(inn) + '</span></div>' +
-    '<div class="row small"><span class="muted">나간 돈</span><span class="num down">−' + usd(-out) + '</span></div>' +
-    '<div class="row small"><span class="muted">기록</span><span class="num">' + yEv.length + '건</span></div></div>';
   el.innerHTML = html;
   Array.prototype.forEach.call(el.querySelectorAll('[data-fxacc]'), function (b) { b.onclick = function () { S.fxAcc = b.dataset.fxacc; render(); }; });
   $('flowAll').onclick = $('flowBand').onclick = function () { openDetail(flowView(a.id)); };
