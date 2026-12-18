@@ -200,6 +200,10 @@ nav button.add .ic { background:var(--accent); color:#fff; border-radius:50%; wi
 .fx-sig div { font-size:12.5px; margin-top:2px; color:var(--sub); }
 .fx-sig.good2 { background:#e3f4ea; } .fx-sig.good { background:#eef8f1; } .fx-sig.wait { background:var(--soft); }
 .rt-band.fxband { margin:0 0 10px 4px; }
+.rt-band.fxband .row + .row { margin-top:2px; }
+.fx-top .btn { width:auto; margin:0; padding:0 12px; font-size:14px; white-space:nowrap; }
+.flowrow .fxn { display:flex; align-items:center; gap:6px; }
+.btn.more { margin-top:0; }
 .ai-preview { height:220px; font-size:12px; line-height:1.5; background:#fafbfa; }
 /* 7.3: 기회비용 표 */
 table.opp { width:100%; border-collapse:collapse; margin-top:8px; font-size:14px; }
@@ -521,7 +525,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '7단계 v7.6 (2026-12-18)';
+var APP_VERSION = '7단계 v7.7 (2026-12-18)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -1943,9 +1947,9 @@ function fxForm(opt) {
     }).join('') + '</div>' + accSelect('xAcc', st.accountId) +
       '<div class="field"><label>거래일</label><input type="date" id="xDate" value="' + esc(st.date) + '" max="' + today() + '"></div>' +
       '<div class="field"><label>달러금액 ($)</label><input id="xUsd" inputmode="decimal" value="' + esc(st.usd) + '" autocomplete="off">' +
-      (st.dir !== 'BUY' ? '<div class="hint">남은 환전 달러 $' + fmt(poolBefore().qty, 2) + ' · <a href="#" id="xAll">전부 넣기</a></div>' : '') + '</div>';
+      (st.dir !== 'BUY' ? '<div class="hint">평단가가 매겨진 달러 $' + fmt(poolBefore().qty, 2) + ' · <a href="#" id="xAll">전부 넣기</a></div>' : '') + '</div>';
     if (st.dir === 'WRITEOFF') {
-      html += '<div class="notice">미국 주식을 모두 팔고 남은 달러를 전부 원화로 바꿨는데도 "남은 환전 달러"가 남아 있을 때, ' +
+      html += '<div class="notice">미국 주식을 모두 팔고 남은 달러를 전부 원화로 바꿨는데도 "평단가가 매겨진 달러"가 남아 있을 때, ' +
         '그 차이(주식 손실로 사라진 달러)를 0원으로 정리합니다. 엑셀 Dollar 시트 2022-08-31 행과 같은 처리예요.</div>';
     } else {
       html += '<div class="field"><label>원화금액 (원) — 증권사 체결내역 금액</label><input id="xKrw" inputmode="numeric" value="' + esc(st.krw) + '" autocomplete="off">' +
@@ -1984,7 +1988,7 @@ function fxForm(opt) {
         if (x.dir === 'BUY') html += '<div class="row"><span class="muted">환전 후 달러 평단가</span><span class="num">' + fmt(pv.t.avgAfter, 2) + '원</span></div>';
         else html += '<div class="row"><span class="muted">달러 평단가</span><span class="num">' + fmt(pv.t.avgBefore, 2) + '원</span></div>' +
           '<div class="row"><span class="muted">' + (x.dir === 'SELL' ? '환차익' : '정리 손실') + '</span><b class="num ' + signCls(pv.t.realized) + '">' + signed(pv.t.realized, 'KRW') + '</b></div>';
-        html += '<div class="row"><span class="muted">남은 환전 달러</span><span class="num">' + usd(pv.t.qtyAfter) + '</span></div>';
+        html += '<div class="row"><span class="muted">평단가가 매겨진 달러</span><span class="num">' + usd(pv.t.qtyAfter) + '</span></div>';
       }
     } else html = '<span class="muted small">달러금액' + (st.dir === 'WRITEOFF' ? '을' : '과 원화금액을') + ' 넣으면 환율과 손익을 계산해요.</span>';
     $('xCalc').innerHTML = html;
@@ -1996,7 +2000,7 @@ function fxForm(opt) {
     if (x.dir !== 'WRITEOFF' && !(x.krw > 0)) return '원화금액을 넣으세요.';
     if (isNaN(x.fee) || x.fee < 0) return '수수료는 0 이상 숫자로 넣으세요.';
     var r = StockCalc.fxPool(others().concat([x]), x.accountId);
-    if (r.errors.length) return r.errors[0].trade.date + ' 시점에 남은 환전 달러가 $' + fmt(r.errors[0].have, 2) + '뿐이라 저장할 수 없어요.';
+    if (r.errors.length) return r.errors[0].trade.date + ' 시점에 평단가가 매겨진 달러가 $' + fmt(r.errors[0].have, 2) + '뿐이라 저장할 수 없어요.';
     return null;
   }
   function save() {
@@ -2135,6 +2139,56 @@ function flowView(accountId) {
   } };
   return view;
 }
+/* 환전 내역 한 줄 (예수금 흐름과 같은 모양) */
+function fxRows(list, P) {
+  return list.map(function (f) {
+    var r = P.perTrade[f.id] || {}, wo = f.dir === 'WRITEOFF';
+    return '<div class="flowrow tap" data-fx="' + esc(f.id) + '"><div><div class="fxn"><span class="badge b-' + (f.dir === 'BUY' ? 'BUY' : f.dir === 'SELL' ? 'SELL' : 'SPLIT') + '">' +
+      FXDIR[f.dir] + '</span><span class="num">' + usd(f.usd) + '</span></div>' +
+      '<div class="muted tiny">' + esc(f.date) + (wo ? ' · 손실 정리' : ' · 환율 ' + fmt((f.krw + (f.dir === 'BUY' ? 1 : -1) * (f.fee || 0)) / f.usd, 2)) + '</div></div>' +
+      '<div class="num">' + (wo ? '-' : money(f.krw, 'KRW')) + '</div>' +
+      (f.dir === 'BUY' ? '<div class="num bal">평단 ' + fmt(r.avgAfter, 2) + '</div>' : '<div class="num bal ' + signCls(r.realized) + '">' + signed(r.realized, 'KRW') + '</div>') + '</div>';
+  }).join('');
+}
+function bindFxRows(el, push) {
+  Array.prototype.forEach.call(el.querySelectorAll('[data-fx]'), function (n) {
+    n.onclick = function () { (push ? pushDetail : openDetail)(fxForm({ fx: S.fx.find(function (f) { return f.id === n.dataset.fx; }) })); };
+  });
+}
+/* 환전 미니 대시보드 (색깔 세로줄): 원→달러 횟수·합계 · 최저/최고/평균 환율 · 재환전 */
+function fxBand(mine) {
+  var buys = mine.filter(function (f) { return f.dir === 'BUY'; }).map(function (f) { return { f: f, r: (f.krw + (f.fee || 0)) / f.usd }; });
+  var sells = mine.filter(function (f) { return f.dir === 'SELL'; });
+  if (!buys.length) return '';
+  var lo = buys.reduce(function (m, x) { return x.r < m.r ? x : m; }), hi = buys.reduce(function (m, x) { return x.r > m.r ? x : m; });
+  var su = buys.reduce(function (s, x) { return s + x.f.usd; }, 0), sk = buys.reduce(function (s, x) { return s + x.f.krw + (x.f.fee || 0); }, 0);
+  return '<div class="rt-band fxband" style="border-color:#3cc4a8">' +
+    '<div class="row small"><span class="muted">원→달러 환전</span><span class="num">' + buys.length + '회 · ' + usd(su) + '</span></div>' +
+    '<div class="row small"><span class="muted">최저 환율</span><span class="num"><b class="down">' + fmt(lo.r, 2) + '원</b> <span class="muted tiny">' + esc(lo.f.date) + '</span></span></div>' +
+    '<div class="row small"><span class="muted">최고 환율</span><span class="num"><b class="up">' + fmt(hi.r, 2) + '원</b> <span class="muted tiny">' + esc(hi.f.date) + '</span></span></div>' +
+    '<div class="row small"><span class="muted">환전한 평균 환율</span><span class="num">' + fmt(sk / su, 2) + '원</span></div>' +
+    (sells.length ? '<div class="row small"><span class="muted">달러→원 재환전</span><span class="num">' + sells.length + '회 · ' + usd(sells.reduce(function (s, f) { return s + f.usd; }, 0)) + '</span></div>' : '') +
+    '</div>';
+}
+/* 상세: 환전 내역 전체 (연도 버튼 · 연도별 소계) */
+function fxListView(accountId) {
+  var view = { title: '환전 내역 전체', year: 'all', render: function (el) {
+    var P = usdInfo(accountId).pool, mine = S.fx.filter(function (f) { return f.accountId === accountId; }), ys = {};
+    mine.forEach(function (f) { ys[f.date.slice(0, 4)] = 1; });
+    var list = StockCalc.sortTrades(mine.filter(function (f) { return view.year === 'all' || f.date.slice(0, 4) === view.year; })).reverse();
+    var html = '<div class="tabs"><button data-fly="all" class="' + (view.year === 'all' ? 'on' : '') + '">전체</button>' + Object.keys(ys).sort().reverse().map(function (y) {
+      return '<button data-fly="' + y + '" class="' + (view.year === y ? 'on' : '') + '">' + y + '</button>'; }).join('') + '</div>' + fxBand(list);
+    var byY = {}; list.forEach(function (f) { (byY[f.date.slice(0, 4)] = byY[f.date.slice(0, 4)] || []).push(f); });
+    html += Object.keys(byY).sort().reverse().map(function (y) {
+      var b = byY[y].filter(function (f) { return f.dir === 'BUY'; }), su = b.reduce(function (s, f) { return s + f.usd; }, 0);
+      return '<div class="sec-title row"><span>' + y + '년 (' + byY[y].length + '건)</span><span class="num">원→달러 ' + usd(su) + '</span></div>' +
+        '<div class="card flow">' + fxRows(byY[y], P) + '</div>';
+    }).join('') || '<div class="card muted">환전 기록이 없어요.</div>';
+    el.innerHTML = html; bindFxRows(el, true);
+    Array.prototype.forEach.call(el.querySelectorAll('[data-fly]'), function (b) { b.onclick = function () { view.year = b.dataset.fly; view.render(el); }; });
+  } };
+  return view;
+}
 /* 환율 매수 신호: 평단 + 1년 범위 */
 function fxSignal(avg, fx) {
   if (!(avg > 0) || !fx) return '';
@@ -2151,7 +2205,9 @@ function viewFx(el) {
   if (!accs.length) { el.innerHTML = noUsdAccount(); return; }
   if (!S.fxAcc || !acc(S.fxAcc)) S.fxAcc = accs[0].id;
   var a = acc(S.fxAcc), u = usdInfo(a.id), fx = fxRate(), P = u.pool, cy = today().slice(0, 4);
-  var html = (accs.length > 1 ? '<div class="tabs">' + accs.map(function (x) {
+  var html = '<div class="hold-top fx-top"><span class="muted tiny" style="flex:1">달러 기록 입력</span>' +
+    '<button class="btn" id="addFx">＋ 환전</button><button class="btn ghost" id="addCash">＋ 달러 입출금</button></div>';
+  html += (accs.length > 1 ? '<div class="tabs">' + accs.map(function (x) {
     return '<button data-fxacc="' + esc(x.id) + '" class="' + (x.id === a.id ? 'on' : '') + '">' + esc(x.name) + '</button>';
   }).join('') + '</div>' : '');
   // ① 내 달러 평단가
@@ -2168,54 +2224,34 @@ function viewFx(el) {
       ' 로 마이너스가 돼요. 빠진 환전·입금 기록이 있는지 확인하세요.</div>' : '') + '</div>';
   // ② 환율 1년
   html += rh('📈 원/달러 환율 1년') + fxChartCard(P);
-  html += '<div class="btn-row" style="margin:10px 0 6px"><button class="btn" id="addFx">＋ 환전</button><button class="btn ghost" id="addCash">＋ 달러 입출금</button></div>';
-  html += '<div class="tabs" style="margin-top:12px"><button data-fxtab="flow" class="' + (S.fxTab !== 'fx' ? 'on' : '') + '">예수금 흐름</button>' +
-    '<button data-fxtab="fx" class="' + (S.fxTab === 'fx' ? 'on' : '') + '">환전 내역 (' + P.count + ')</button></div>';
-  if (S.fxTab === 'fx') {
-    // ④ 환전 내역 + 미니 대시보드
-    var mine = S.fx.filter(function (f) { return f.accountId === a.id; });
-    var buys = mine.filter(function (f) { return f.dir === 'BUY'; }).map(function (f) { return { f: f, r: (f.krw + (f.fee || 0)) / f.usd }; });
-    var sells = mine.filter(function (f) { return f.dir === 'SELL'; });
-    html += rh('🔄 환전 내역');
-    if (buys.length) {
-      var lo = buys.reduce(function (m, x) { return x.r < m.r ? x : m; }), hi = buys.reduce(function (m, x) { return x.r > m.r ? x : m; });
-      var su = buys.reduce(function (s, x) { return s + x.f.usd; }, 0), sk = buys.reduce(function (s, x) { return s + x.f.krw + (x.f.fee || 0); }, 0);
-      html += '<div class="rt-band fxband" style="border-color:#3cc4a8">' +
-        '<div class="row small"><span class="muted">원→달러 환전</span><span class="num">' + buys.length + '회 · ' + usd(su) + '</span></div>' +
-        '<div class="row small"><span class="muted">최저 환율</span><span class="num"><b class="down">' + fmt(lo.r, 2) + '원</b> <span class="muted tiny">' + esc(lo.f.date) + '</span></span></div>' +
-        '<div class="row small"><span class="muted">최고 환율</span><span class="num"><b class="up">' + fmt(hi.r, 2) + '원</b> <span class="muted tiny">' + esc(hi.f.date) + '</span></span></div>' +
-        '<div class="row small"><span class="muted">환전한 평균 환율</span><span class="num">' + fmt(sk / su, 2) + '원</span></div>' +
-        (sells.length ? '<div class="row small"><span class="muted">달러→원 재환전</span><span class="num">' + sells.length + '회 · ' + usd(sells.reduce(function (s, f) { return s + f.usd; }, 0)) + '</span></div>' : '') +
-        '</div>';
-    }
-    var list = StockCalc.sortTrades(mine).reverse();
-    html += list.length ? '<div class="cards2">' + list.map(function (f) {
-      var r = P.perTrade[f.id] || {};
-      return '<div class="card tap list-item" data-fx="' + esc(f.id) + '"><div class="main"><div class="name"><span class="badge b-' + (f.dir === 'BUY' ? 'BUY' : f.dir === 'SELL' ? 'SELL' : 'SPLIT') + '">' +
-        FXDIR[f.dir] + '</span> ' + usd(f.usd) + '</div><div class="muted small">' + esc(f.date) +
-        (f.dir === 'WRITEOFF' ? ' · 손실 정리' : ' · 환율 ' + fmt((f.krw + (f.dir === 'BUY' ? 1 : -1) * (f.fee || 0)) / f.usd, 2)) + '</div></div>' +
-        '<div class="right"><div class="num">' + (f.dir === 'WRITEOFF' ? '-' : money(f.krw, 'KRW')) + '</div>' +
-        (f.dir === 'BUY' ? '<div class="muted small num">평단 ' + fmt(r.avgAfter, 2) + '</div>' :
-          '<div class="small num ' + signCls(r.realized) + '">' + signed(r.realized, 'KRW') + '</div>') + '</div></div>';
-    }).join('') + '</div>' : '<div class="card muted">환전 기록이 없어요.</div>';
-  } else {
-    // ③ 올해 예수금 흐름 + 종류 버튼
-    var ft = S.flowType || 'all';
-    var ev = u.flow.events.filter(function (e) { return e.date.slice(0, 4) === cy && (ft === 'all' || flowType(e) === ft); }).reverse();
-    html += rh('💸 ' + cy + '년 예수금 흐름', '<span class="lk" id="flowAll">전체 기간 ›</span>') + typeChips(ft, 'data-flt') +
-      (ev.length ? '<div class="card flow">' + flowRows(ev) + '</div>' : '<div class="card muted">' + cy + '년에는 ' + (ft === 'all' ? '' : '이 종류의 ') + '기록이 없어요.</div>') +
-      '<button class="btn ghost" id="flowAll2">예수금 흐름 전체 기간 보기 ›</button>';
-  }
+  // ③ 올해 예수금 흐름: 미니 대시보드 + 종류 버튼 + 최근 10건
+  var allEv = u.flow.events, yEv = allEv.filter(function (e) { return e.date.slice(0, 4) === cy; });
+  var before = allEv.filter(function (e) { return e.date.slice(0, 4) < cy; }), bal0 = before.length ? before[before.length - 1].balance : 0;
+  var inn = 0, out = 0; yEv.forEach(function (e) { if (e.usd > 0) inn += e.usd; else out += e.usd; });
+  var ft = S.flowType || 'all';
+  var ev = yEv.filter(function (e) { return ft === 'all' || flowType(e) === ft; }).reverse();
+  html += rh('💸 ' + cy + '년 예수금 흐름', '<span class="lk" id="flowAll">전체 기간 ›</span>') +
+    '<div class="rt-band fxband" style="border-color:#5b8def">' +
+    '<div class="row small"><span class="muted">연초 잔고 → 지금 잔고</span><span class="num">' + usd(bal0) + ' → <b>' + usd(u.flow.balance) + '</b></span></div>' +
+    '<div class="row small"><span class="muted">들어온 돈</span><span class="num up">+' + usd(inn) + '</span></div>' +
+    '<div class="row small"><span class="muted">나간 돈</span><span class="num down">−' + usd(-out) + '</span></div>' +
+    '<div class="row small"><span class="muted">기록</span><span class="num">' + yEv.length + '건</span></div></div>' +
+    typeChips(ft, 'data-flt') +
+    (ev.length ? '<div class="card flow">' + flowRows(ev.slice(0, 10)) + '</div>' : '<div class="card muted">' + cy + '년에는 ' + (ft === 'all' ? '' : '이 종류의 ') + '기록이 없어요.</div>') +
+    '<button class="btn ghost more" id="flowAll2">예수금 흐름 전체 기간 보기' + (ev.length > 10 ? ' (' + cy + '년 ' + ev.length + '건 중 10건 표시)' : '') + ' ›</button>';
+  // ④ 환전 내역: 미니 대시보드 + 최근 5건
+  var mine = S.fx.filter(function (f) { return f.accountId === a.id; }), fl = StockCalc.sortTrades(mine).reverse();
+  html += rh('🔄 환전 내역 (' + P.count + ')', '<span class="lk" id="fxAll">전체 보기 ›</span>') + fxBand(mine) +
+    (fl.length ? '<div class="card flow">' + fxRows(fl.slice(0, 5), P) + '</div>' +
+      '<button class="btn ghost more" id="fxAll2">환전 내역 전체 보기 ›</button>' : '<div class="card muted">환전 기록이 없어요.</div>');
   el.innerHTML = html;
   Array.prototype.forEach.call(el.querySelectorAll('[data-fxacc]'), function (b) { b.onclick = function () { S.fxAcc = b.dataset.fxacc; render(); }; });
-  Array.prototype.forEach.call(el.querySelectorAll('[data-fxtab]'), function (b) { b.onclick = function () { S.fxTab = b.dataset.fxtab; render(); }; });
   Array.prototype.forEach.call(el.querySelectorAll('[data-flt]'), function (b) { b.onclick = function () { S.flowType = b.dataset.flt; render(); }; });
   if ($('flowAll')) $('flowAll').onclick = $('flowAll2').onclick = function () { openDetail(flowView(a.id)); };
   $('addFx').onclick = function () { openDetail(fxForm({})); };
   $('addCash').onclick = function () { openDetail(cashForm({})); };
-  Array.prototype.forEach.call(el.querySelectorAll('[data-fx]'), function (n) {
-    n.onclick = function () { openDetail(fxForm({ fx: S.fx.find(function (f) { return f.id === n.dataset.fx; }) })); };
-  });
+  if ($('fxAll')) $('fxAll').onclick = $('fxAll2').onclick = function () { openDetail(fxListView(a.id)); };
+  bindFxRows(el, false);
   bindFlowRows(el, false);
 }
 
@@ -2231,7 +2267,7 @@ function fxChartCard(P) {
     '<div class="fxst"><div><span>최고</span> <b class="num up">' + fmt(data[iMax][1], 2) + '</b> <span class="tiny">' + data[iMax][0] + '</span></div>' +
     '<div><span>최저</span> <b class="num down">' + fmt(data[iMin][1], 2) + '</b> <span class="tiny">' + data[iMin][0] + '</span></div>' +
     '<div><span>지금</span> <b class="num">' + fmt(now, 2) + '원</b></div>' +
-    '<div>' + (avg > 0 ? '<span>내 평단 ' + fmt(avg, 2) + ' 대비</span> <b class="num ' + signCls(now - avg) + '">' + pct((now / avg - 1) * 100) + '</b>' : '<span>남은 환전 달러 없음</span>') + '</div></div>' +
+    '<div>' + (avg > 0 ? '<span>내 평단 ' + fmt(avg, 2) + ' 대비</span> <b class="num ' + signCls(now - avg) + '">' + pct((now / avg - 1) * 100) + '</b>' : '<span>평단가가 매겨진 달러 없음</span>') + '</div></div>' +
     '<div class="muted tiny" style="margin-top:4px">점선 = 내 달러 평단가 · 1년 중 위치 ' + (data[iMax][1] > data[iMin][1] ? Math.round((now - data[iMin][1]) / (data[iMax][1] - data[iMin][1]) * 100) + '%' : '-') + '</div></div>';
 }
 
@@ -3225,7 +3261,7 @@ function buildAiText() {
     var fd = seriesOf({ type: 'FX', ticker: 'USDKRW' }, 366).map(function (x) { return x[1]; });
     out.push('\n[환율·달러]');
     usdAccounts().forEach(function (a) { var u = usdInfo(a.id);
-      out.push('- ' + a.name + ': 남은 환전 달러의 평단 ' + (u.pool.qty > 0 ? fmt(u.pool.avg, 2) + '원' : '-') + (H ? '' : ', 남은 환전 달러 ' + aiMoney(u.pool.qty, 'USD') + ', 예수금 ' + aiMoney(u.flow.balance, 'USD')) +
+      out.push('- ' + a.name + ': 평단가가 매겨진 달러의 평단 ' + (u.pool.qty > 0 ? fmt(u.pool.avg, 2) + '원' : '-') + (H ? '' : ', 평단가가 매겨진 달러 ' + aiMoney(u.pool.qty, 'USD') + ', 예수금 ' + aiMoney(u.flow.balance, 'USD')) +
         ', 누적 재환전 손익 ' + (H ? '-' : aiSigned(u.pool.realized, 'KRW'))); });
     out.push('- 현재 환율 ' + (fx ? fmt(fx, 2) : '-') + (fd.length ? ', 1년 최고 ' + fmt(Math.max.apply(null, fd), 2) + ' · 최저 ' + fmt(Math.min.apply(null, fd), 2) : ''));
   }
