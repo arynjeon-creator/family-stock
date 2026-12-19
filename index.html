@@ -537,7 +537,7 @@ var StockCalc = (function () {
 <script>
 (function () {
 'use strict';
-var APP_VERSION = '7단계 v7.13 (2026-12-18)';
+var APP_VERSION = '7단계 v7.14 (2026-12-19)';
 var TYPES = { KR: '국내주식', US: '미국주식', GOLD: '금현물' };
 var SIDES = { BUY: '매수', SELL: '매도', SPLIT: '분할' };
 var SECTORS = ['정보기술', '커뮤니케이션서비스', '경기순환소비재', '필수소비재', '금융', '건강관리', '산업재',
@@ -1432,32 +1432,56 @@ function goalTrack(o) {
   return { rows: rows, plan: plan };
 }
 function goalChart(o) {
-  var tr = goalTrack(o), G = o.G, plan = G.plan;
+  var tr = goalTrack(o), G = o.G, plan = G.plan, c = o.cur;
   if (!tr || !tr.rows.length) return '<div class="muted small" style="margin-top:8px">월말 시세를 받으면 실제 자산 흐름 그래프가 나와요.</div>';
-  var first = tr.rows[0].ym, end = G.date.slice(0, 7), months = monthList(first, end), N = months.length - 1 || 1;
+  var first = tr.rows[0].ym, end = G.date.slice(0, 7), nowYm = ym(today()), months = monthList(first, end), N = months.length - 1 || 1;
   var idx = {}; months.forEach(function (m, i) { idx[m] = i; });
+  var dOf = function (m) { return m === nowYm ? today() : (m === end ? G.date : lastDay(m)); };
   var act = tr.rows.map(function (r) { return [idx[r.ym], r.actual]; });
   var pl = plan ? months.filter(function (m) { return m >= plan.start.slice(0, 7); }).map(function (m) {
-    var d = m === ym(today()) ? today() : (m === end ? G.date : lastDay(m)); return [idx[m], planAt(plan, d)]; }).filter(function (x) { return x[1] !== null; }) : [];
-  var all = act.map(function (x) { return x[1]; }).concat(pl.map(function (x) { return x[1]; })).concat([o.T, 0]), mx = Math.max.apply(null, all) * 1.05;
-  var W = 640, H = 240, L = 64, R = 10, T = 14, Bm = 26;
+    return [idx[m], planAt(plan, dOf(m))]; }).filter(function (x) { return x[1] !== null; }) : [];
+  // 지금 속도: 지금 금액에서 내 연 복리(분석 ②) + 매달 투자 + 현금성 자산(예금 금리)
+  var pace = o.mine !== null ? months.filter(function (m) { return m >= nowYm; }).map(function (m) {
+    var k = Math.max(0, monthsBetween(today(), dOf(m))); return [idx[m], fvAt(o.V, o.M, k, o.mine) + o.cashAt(k)]; }) : [];
+  var tgtAt = function (m) { return G.amount * Math.pow(1 + o.infl, Math.max(0, monthsBetween(today(), dOf(m))) / 12); };
+  var tgt = [[0, G.amount]].concat(months.filter(function (m) { return m >= nowYm; }).map(function (m) { return [idx[m], tgtAt(m)]; }));   // 지금까지는 지금 돈 기준 목표, 이후 물가만큼 오름
+  var all = act.concat(pl).concat(pace).concat(tgt).map(function (x) { return x[1]; }).concat([0]), mx = Math.max.apply(null, all) * 1.08;
+  var W = 640, H = 260, L = 10, R = 10, T = 30, Bm = 26;
   var X = function (i) { return L + i / N * (W - L - R); }, Y = function (v) { return T + (1 - v / mx) * (H - T - Bm); };
   var path = function (arr) { return arr.map(function (p, i) { return (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1); }).join(' '); };
-  var nowX = X(idx[ym(today())] || 0), last = act[act.length - 1];
+  var clampY = function (y) { return Math.max(18, Math.min(H - Bm - 4, y)); };
+  var txt = function (x, y, t, anchor, color, bold) {
+    return '<text x="' + x.toFixed(1) + '" y="' + clampY(y).toFixed(1) + '" text-anchor="' + anchor + '" class="cl" style="paint-order:stroke;stroke:#fff;stroke-width:6px;stroke-linejoin:round' + (color ? ';fill:' + color : '') + (bold ? ';font-weight:700' : '') + '">' + t + '</text>';
+  };
+  var nowX = X(idx[nowYm] || 0), last = act[act.length - 1], ex = X(N);
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="bigchart">' +
-    '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(o.T).toFixed(1) + '" y2="' + Y(o.T).toFixed(1) + '" stroke="#d93025" stroke-dasharray="6 4"/>' +
-    '<text x="' + (L - 6) + '" y="' + (Y(o.T) + 6).toFixed(1) + '" text-anchor="end" class="cl">목표</text>' +
-    '<text x="' + (L - 6) + '" y="' + (Y(0) + 4) + '" text-anchor="end" class="cl">0</text>' +
-    '<line x1="' + nowX.toFixed(1) + '" x2="' + nowX.toFixed(1) + '" y1="' + T + '" y2="' + (H - Bm) + '" stroke="#c9d1d9"/>' +
+    '<path d="' + path(tgt) + '" fill="none" stroke="#d93025" stroke-width="1.6" stroke-dasharray="6 4"/>' +
+    '<line x1="' + nowX.toFixed(1) + '" x2="' + nowX.toFixed(1) + '" y1="' + T + '" y2="' + (H - Bm) + '" stroke="#e4e7eb"/>' +
     (pl.length ? '<path d="' + path(pl) + '" fill="none" stroke="#9aa4b1" stroke-width="2.2" stroke-dasharray="7 4"/>' : '') +
-    '<path d="' + path(act) + '" fill="none" stroke="#2f6f5e" stroke-width="2.6"/>' +
-    '<circle cx="' + X(last[0]).toFixed(1) + '" cy="' + Y(last[1]).toFixed(1) + '" r="5" fill="#2f6f5e"/>' +
-    '<text x="' + L + '" y="' + (H - 4) + '" class="cl">' + first.slice(0, 4) + '</text>' +
+    (pace.length ? '<path d="' + path(pace) + '" fill="none" stroke="#2f6f5e" stroke-width="2.4" stroke-dasharray="3 4"/>' : '') +
+    '<path d="' + path(act) + '" fill="none" stroke="#2f6f5e" stroke-width="2.6"/>';
+  // 의미 있는 지점만 금액 표시: 지금 · 목표 · 예상 · ★도달
+  var yNow = Y(last[1]), xNow = Math.min(Math.max(X(last[0]), 90), W - 90);
+  svg += '<circle cx="' + X(last[0]).toFixed(1) + '" cy="' + yNow.toFixed(1) + '" r="5" fill="#2f6f5e"/>' +
+    txt(xNow, yNow + 26 > H - Bm ? yNow - 12 : yNow + 26, '지금 ' + bigMoney(o.total, c), 'middle', '#2f6f5e', true);
+  var yT = Y(o.T), yP = pace.length ? Y(o.paceFV) : null, over = pace.length && o.paceFV >= o.T;
+  var tY = over ? yT + 26 : yT - 12, pY = pace.length ? (over ? yP - 12 : yP + 26) : null;
+  if (pace.length && Math.abs(clampY(tY) - clampY(pY)) < 22) { if (over) pY = tY - 24; else pY = tY + 24; }
+  svg += '<circle cx="' + ex.toFixed(1) + '" cy="' + yT.toFixed(1) + '" r="4.5" fill="#d93025"/>' + txt(ex - 4, tY, '목표 ' + bigMoney(o.T, c), 'end', '#d93025');
+  if (pace.length) svg += '<circle cx="' + ex.toFixed(1) + '" cy="' + yP.toFixed(1) + '" r="4.5" fill="#2f6f5e"/>' +
+    txt(ex - 4, pY, '예상 ' + bigMoney(o.paceFV, c), 'end', over ? '#d93025' : '#1a63d6', true);
+  if (o.reach && o.reach <= end && idx[o.reach] !== undefined) {
+    var xR = X(idx[o.reach]), yR = Y(tgtAt(o.reach));
+    svg += '<text x="' + xR.toFixed(1) + '" y="' + (yR + 7).toFixed(1) + '" text-anchor="middle" style="font-size:22px;fill:#e0a100">★</text>' +
+      txt(Math.min(Math.max(xR, 70), W - 170), yR - 14, Number(o.reach.slice(0, 4)) + '.' + o.reach.slice(5) + ' 도달', 'middle', '#b45309', true);
+  }
+  svg += '<text x="' + L + '" y="' + (H - 4) + '" class="cl">' + first.slice(0, 4) + '</text>' +
     '<text x="' + nowX.toFixed(1) + '" y="' + (H - 4) + '" text-anchor="middle" class="cl">지금</text>' +
     '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end" class="cl">' + esc(end) + '</text></svg>';
   return svg + '<div class="muted tiny"><span class="lgdot" style="background:#2f6f5e"></span>실제 (월말 · 주식 + 현금성 자산)' +
+    (pace.length ? ' <span style="display:inline-block;width:16px;border-top:3px dotted #2f6f5e;vertical-align:middle;margin:0 4px 0 6px"></span>지금 속도 (연 ' + pct(o.mine * 100) + ')' : '') +
     (pl.length ? ' <span class="lgdot" style="background:#9aa4b1"></span>계획 (' + esc(plan.start) + ' 시작 · 주식 연 ' + pct(plan.need * 100) + ')' : '') +
-    ' <span class="lgdot" style="background:#d93025"></span>목표' + (o.infl ? '(물가 반영)' : '') + '</div>' +
+    ' <span class="lgdot" style="background:#d93025"></span>목표' + (o.infl ? '(물가만큼 오름)' : '') + (o.reach && o.reach <= end ? ' · ★ 지금 속도로 목표 도달' : '') + '</div>' +
     '<div class="muted tiny">현금성 자산을 처음 넣기 전의 달은 주식만이에요.</div>';
 }
 /* 계획 대비 차이 한 줄 */
@@ -2783,22 +2807,41 @@ function divYearView(y) {
 /* 상세: 한 종목의 배당 (year 가 있으면 그 해만 · 위쪽 연도 버튼으로 바꿔 보기 / 없으면 전 기간 = 홈 알림의 종목 미지정) */
 function divStockView(accountId, stockId, year) {
   var s0 = stk(stockId);
-  var view = { title: s0 ? s0.name + ' 배당' : '종목 미지정 배당', year: year || '', render: function (el) {
+  // year 가 있으면 [종합][연도…] 버튼 (처음엔 배당 탭에서 고른 연도) · 없으면 전 기간 목록 (홈 알림의 종목 미지정)
+  var view = { title: s0 ? s0.name + ' 배당' : '종목 미지정 배당', year: year || '', tabs: !!year, render: function (el) {
     var all = S.div.filter(function (d) { return d.accountId === accountId && (d.stockId || '') === (stockId || ''); }).sort(byDateDesc);
     var c = (acc(accountId) || {}).currency || 'KRW', ys = {};
-    all.forEach(function (d) { var y = d.date.slice(0, 4); ys[y] = (ys[y] || 0) + (Number(d.amount) || 0); });
-    var list = view.year ? all.filter(function (d) { return d.date.slice(0, 4) === view.year; }) : all;
+    all.forEach(function (d) { var y = d.date.slice(0, 4); (ys[y] = ys[y] || { amt: 0, krw: 0, n: 0 }); ys[y].amt += Number(d.amount) || 0; ys[y].krw += divKrwOf(d); ys[y].n++; });
+    var total = view.year === 'ALL' || !view.year;
+    var list = total ? all : all.filter(function (d) { return d.date.slice(0, 4) === view.year; });
     var tot = 0, krw = 0; list.forEach(function (d) { tot += Number(d.amount) || 0; krw += divKrwOf(d); });
-    var html = view.year ? '<div class="tabs">' + Object.keys(ys).sort().reverse().map(function (y) {
+    var yl = Object.keys(ys).sort().reverse();
+    var html = view.tabs ? '<div class="tabs"><button data-svy="ALL" class="' + (view.year === 'ALL' ? 'on' : '') + '">종합</button>' + yl.map(function (y) {
       return '<button data-svy="' + y + '" class="' + (y === view.year ? 'on' : '') + '">' + y + '</button>'; }).join('') + '</div>' : '';
-    html += '<div class="card sum"><div class="muted">' + esc((acc(accountId) || {}).name || '') + ' · ' + (view.year ? view.year + '년' : '전체 기간') + ' 배당 (세후)</div>' +
+    html += '<div class="card sum"><div class="muted">' + esc((acc(accountId) || {}).name || '') + ' · ' + (total ? '전체 기간 누적' : view.year + '년') + ' 배당 (세후)</div>' +
       '<div class="big num">' + money(tot, c) + '</div>' + (c === 'USD' ? '<div class="muted small">≈ ' + money(krw, 'KRW') + ' (받은 달 월말 환율)</div>' : '') +
-      '<div class="muted tiny">' + list.length + '건' + (view.year ? ' · 위 연도 버튼으로 다른 해를 볼 수 있어요' : '') + '</div></div>';
+      '<div class="muted tiny">' + list.length + '건' + (view.tabs ? (total ? ' · ' + yl.length + '개 연도' : ' · 위 버튼으로 다른 해나 종합을 볼 수 있어요') : '') + '</div></div>';
     if (!stockId && list.length) html += '<div class="notice">아래 줄을 눌러 종목을 정해 주세요. 정하면 이 목록에서 빠져요.</div>';
-    html += '<div class="sec-title">배당 내역 (누르면 수정)</div>' + (list.length ? '<div class="card flow">' + list.map(function (d) { return divRow(d, false); }).join('') + '</div>' :
-      '<div class="card muted">이 해에는 배당 기록이 없어요.</div>');
+    if (view.tabs && view.year === 'ALL') {
+      // 연도별 합계 (줄을 누르면 그 연도로)
+      html += '<div class="sec-title">연도별 합계 (누르면 그 해 내역)</div><div class="card flow">' + yl.map(function (y) {
+        var o = ys[y];
+        return '<div class="flowrow tap" data-svyr="' + y + '"><div><b>' + y + '</b></div><div class="num">' + money(o.amt, c) +
+          (c === 'USD' ? '<div class="muted tiny">≈' + money(o.krw, 'KRW') + '</div>' : '') + '</div><div class="num bal">' + o.n + '건 ›</div></div>';
+      }).join('') + '</div>';
+      // 내역: 연도별로 묶음
+      html += yl.map(function (y) {
+        var rows = all.filter(function (d) { return d.date.slice(0, 4) === y; });
+        return '<div class="sec-title row"><span>' + y + '년 (' + rows.length + '건)</span><span class="num">' + money(ys[y].amt, c) + '</span></div>' +
+          '<div class="card flow">' + rows.map(function (d) { return divRow(d, false); }).join('') + '</div>';
+      }).join('') || '<div class="card muted">배당 기록이 없어요.</div>';
+    } else {
+      html += '<div class="sec-title">배당 내역 (누르면 수정)</div>' + (list.length ? '<div class="card flow">' + list.map(function (d) { return divRow(d, false); }).join('') + '</div>' :
+        '<div class="card muted">이 해에는 배당 기록이 없어요.</div>');
+    }
     el.innerHTML = html; bindDivRows(el);
-    Array.prototype.forEach.call(el.querySelectorAll('[data-svy]'), function (b) { b.onclick = function () { view.year = b.dataset.svy; view.render(el); }; });
+    Array.prototype.forEach.call(el.querySelectorAll('[data-svy]'), function (b) { b.onclick = function () { view.year = b.dataset.svy; view.render(el); el.scrollTop = 0; }; });
+    Array.prototype.forEach.call(el.querySelectorAll('[data-svyr]'), function (b) { b.onclick = function () { view.year = b.dataset.svyr; view.render(el); el.scrollTop = 0; }; });
   } };
   return view;
 }
